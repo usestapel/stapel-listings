@@ -173,10 +173,18 @@ def test_llms_txt_committed():
     assert (DOCS / "llms.txt").is_file(), "missing docs/llms.txt — run `make contract`"
 
 
+def _llms_budget() -> int:
+    """The `LLMS_BUDGET ?= N` line in the Makefile — one source, not two."""
+    for line in (Path(__file__).resolve().parent.parent / "Makefile").read_text().splitlines():
+        if line.startswith("LLMS_BUDGET"):
+            return int(line.split("=")[-1].strip())
+    raise AssertionError("Makefile no longer declares LLMS_BUDGET")
+
+
 def test_llms_txt_has_no_drift():
     """Re-render in-process from the committed capabilities.json; must match byte-for-byte."""
     committed = (DOCS / "llms.txt").read_text()
-    regenerated = render(_inputs())
+    regenerated = render(_inputs(), budget=_llms_budget())
     assert committed == regenerated, (
         "docs/llms.txt drifted — run `make contract` and commit docs/llms.txt"
     )
@@ -185,7 +193,7 @@ def test_llms_txt_has_no_drift():
 def test_llms_txt_emission_is_deterministic():
     """Two independent emissions from the same inputs are byte-identical."""
     inputs = _inputs()
-    assert render(inputs) == render(inputs)
+    assert render(inputs, budget=_llms_budget()) == render(inputs, budget=_llms_budget())
 
 
 # --- README.md — the sixth artifact (tracker #257) ---------------------------

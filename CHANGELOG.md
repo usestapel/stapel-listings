@@ -1,5 +1,84 @@
 # Changelog
 
+## [0.31.0] — 2026-12-16
+
+Listing photos are claimed by construction. **Breaking for deployments**
+(core floor, one migration, upgrade procedure below); the API is unchanged
+(`docs/schema.json` does not move — the react pair has nothing to read).
+
+### Fixed — two holes of the hand-rolled claim
+
+- **A rolled-back write released live photos.** `Listing.save()` published
+  the claim change inline, inside the caller's transaction: a write that
+  dropped a photo and then rolled back had already told the CDN to release
+  it, and the sweep reaped a photo the listing still showed. The claim is now
+  published on commit; a rolled-back write publishes nothing.
+- **Deleting the owner never released their listings' photos.** The user
+  cascade bypassed `hard_delete()`, the only delete that released; the media
+  stayed claimed by rows that no longer existed. Every delete — instance,
+  queryset, cascade — now releases on commit.
+
+### Changed — `images` / `images_draft` own their CDN claim
+
+- Both are `CdnRefListField`s (stapel-core 0.105); `Listing.cdn_claim`
+  declares the frozen key `listings/listing/<pk>` (the key 0.14–0.30 wrote,
+  so existing claims stay valid), the union of both lists, and
+  `live = deleted_at is None` (soft delete releases, `restore()` re-claims).
+- Removed the `save()` claim branch, the `hard_delete()` release,
+  `CDN_REF_FIELDS`, `_cdn_refs_of`, `_stored_cdn_image_refs`,
+  `_sync_cdn_image_refs` and `services/cdn_refs_backfill.py`.
+  `Listing.cdn_image_refs()` stays, read from the claim.
+- A save re-asserts the full claimed set instead of publishing only a moved
+  set; a save that does not write `images` / `images_draft` / `deleted_at`
+  publishes nothing.
+- Only hash-shaped refs (`<kind>/<64 hex>`) are claimed; any other string was
+  answered `unresolved` by the CDN before and is now ignored.
+- `listings_retype_image_refs` writes through
+  `stapel_core.django.cdn.claims.update`. A bare `QuerySet.update()` of
+  `images` / `images_draft` / `deleted_at` now raises `UntrackedCdnRefWrite`.
+
+### Deprecated — `manage.py listings_backfill_cdn_refs`
+
+A thin alias of stapel-core's `manage.py cdn_claims_sync --model
+listings.Listing` (additive, idempotent, measured `added` / `unresolved`);
+prints a deprecation line, removed in 0.32.0. `--limit` now bounds rows
+scanned, not rows with refs.
+
+### Migration
+
+`0012_cdn_ref_fields`: two `AlterField`s, no DDL (`sqlmigrate listings 0012`
+is `-- (no-op)` on PostgreSQL).
+
+### Floors and test harness
+
+`stapel-core>=0.105.0,<1.0`; new `test` extra (`stapel-cdn>=0.33.0,<1.0`
+among it) installed by every workflow that runs pytest;
+`cdn_claim_proof = "require"`. The `stub_categories` fixture deep-copies the
+default feature defs (a test reshaping a nested `config` leaked into every
+later test). `docs/llms.txt` budget 4000 → 4100 tokens (`LLMS_BUDGET` in the
+Makefile, read by the test): core 0.105's new `error.403.delegation_scope`
+alone put the file 5 tokens over.
+
+### Tests
+
+`tests/test_cdn_claims.py` (new) runs the real CDN sweep a TTL plus an hour
+ahead: photos survive create, publish and a draft edit that keeps them on the
+published side; a promoted drop, a delete, GDPR erasure and the owner's
+deletion reap them; a rolled-back write publishes nothing;
+`cdn_claims_sync` restores a lost claim and reports `added: 0` on the second
+run; the key is pinned. Against 0.30.3 four are red (the key, the rollback,
+the owner cascade, the reconcile). `tests/test_cdn_ref_sync.py` stays the
+regression net, run in real transactions with hash-shaped refs.
+
+### Upgrade
+
+1. Pause the CDN sweep (beat entry, or `STAPEL_CDN["UNCLAIMED_TTL_HOURS"]`
+   far above the oldest at-risk upload).
+2. Deploy 0.31.0 and migrate.
+3. `python manage.py cdn_claims_sync --model listings.Listing`.
+4. Run it again: it must report `added: 0`.
+5. Restore the sweep.
+
 ## [0.30.3] — 2026-11-20
 
 Patch. No migration, no consumer edit. Requires stapel-core 0.99.3.

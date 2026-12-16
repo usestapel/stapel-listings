@@ -118,8 +118,8 @@ jobs:
       - name: Import check
         run: python -c "import stapel_listings; print('import OK')"
 
-      - name: Install test dependencies
-        run: pip install pytest pytest-django pytest-cov "stapel-tools>=0.86.0,<1"
+      - name: Install test dependencies (the declared `test` extra)
+        run: pip install -e ".[test]"
 
       - name: Tests with coverage
         run: |

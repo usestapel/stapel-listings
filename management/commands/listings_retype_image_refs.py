@@ -8,12 +8,13 @@ listings/listing``), every ``<from>/<hash>`` in ``images`` and
 ``images_draft`` becomes ``<to>/<hash>``. Order is kept; a reference that
 would become a duplicate of one already present is dropped.
 
-Written with a queryset update, so no moderation or publish side effect
-fires; the claim change is announced to the CDN the same way ``save()``
-does. Search documents still carry the old URLs until the index is rebuilt.
+Written with the sanctioned queryset update
+(``stapel_core.django.cdn.claims.update``), so no moderation or publish side
+effect fires and the claim moves on commit exactly as a ``save()`` would. Search documents still carry the old URLs until the index is rebuilt.
 Soft-deleted listings are rewritten too (they claim nothing).
 """
 from django.core.management.base import BaseCommand, CommandError
+from stapel_core.django.cdn import claims
 
 
 def _rewrite(refs, source, target):
@@ -69,8 +70,7 @@ class Command(BaseCommand):
             return
 
         for listing, images, draft in rows:
-            old_claim = listing.cdn_image_refs()
-            Listing.all_objects.filter(pk=listing.pk).update(images=images, images_draft=draft)
-            new_claim = Listing._cdn_refs_of(images, draft, listing.deleted_at)
-            Listing._sync_cdn_image_refs(listing.pk, old_claim, new_claim)
+            claims.update(
+                Listing.all_objects.filter(pk=listing.pk), images=images, images_draft=draft
+            )
         self.stdout.write(self.style.SUCCESS(f"rewrote {len(rows)} listing(s)"))

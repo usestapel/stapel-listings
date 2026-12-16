@@ -279,7 +279,7 @@ attributes; subclass and remount the router to swap any of them.
 | Call (depends on) | `categories.features` | `{category_id}` | provided by stapel-categories |
 | Call (depends on) | `categories.children` | `{parent_id}` -> `{children:[{id, children_count, …}]}` | provided by stapel-categories; read only by `listings.rename_feature_keys`, graceful when unanswered (the rename then covers one category and says so) |
 | Call (depends on) | `geo.geohash_encode` | `{lat, lon}` -> `{geohash}` | provided by stapel-geo; graceful when unanswered (`compute_geohash_draft()` above) — no `stapel-geo` dependency in `pyproject.toml` |
-| Bus publish (depends on) | `stapel.cdn.ref-sync` topic | `cdn.ref.sync` event: `{service: "listings", entity_type: "listing", entity_id, old_hashes, new_hashes}` — the `<type>/<hash>` strings `images`/`images_draft` store verbatim | via `stapel_core.django.cdn.ref_sync.sync_cdn_refs`, fired from `Listing.save()`/`hard_delete()` whenever the claimed union (`images` ∪ `images_draft`, empty when deleted) moves, so stapel-cdn's orphan sweeper never reaps a live listing's photos and does reap dropped ones; graceful on bus failure (the write never blocks). Rows written before claim-on-save backfill via `python manage.py listings_backfill_cdn_refs` (additive `old_hashes=[]`, idempotent, rerunnable, `--dry-run`/`--limit`; run it before the sweeper deploys) |
+| Bus publish (depends on) | `stapel.cdn.ref-sync` topic | `cdn.ref.sync` event: `{service: "listings", entity_type: "listing", entity_id, old_hashes, new_hashes}` — the `<type>/<hash>` refs `images`/`images_draft` store verbatim | published by stapel-core's claims registry, not by this module (since 0.31.0): `images` / `images_draft` are `CdnRefListField`s, so every write of a listing — any `save()`, a queryset or cascade delete (the owner's too), `bulk_create` — claims the union on commit; see "Media claims" below |
 
 ### Stock and resolver extras (`services/stock.py`)
 
@@ -310,6 +310,26 @@ attributes; subclass and remount the router to swap any of them.
 also driven by the `user.deleted` subscription. `export` returns the user's
 listings + favorites; `delete`/`anonymize` erase them (emitting
 `listing.removed` for indexed rows so a search backend drops them too).
+
+### Media claims (CDN)
+
+Since 0.31.0 `images` and `images_draft` are `CdnRefListField`s (stapel-core
+0.105); `Listing.cdn_claim` declares ONE claim per listing under the frozen
+key `listings/listing/<pk>` (a test pins it): the union of both lists (a photo
+still published stays claimed while the draft drops it), nothing once
+`deleted_at` is set, re-claimed on `restore()`. The fields publish on commit:
+a rolled-back write publishes nothing, and every delete — instance, queryset,
+the owner's cascade — releases. Only `<kind>/<64 hex>` refs are claimed;
+without a CDN module the claim is a no-op. Never write `images`,
+`images_draft` or `deleted_at` with `QuerySet.update()` (core raises
+`UntrackedCdnRefWrite`); use `stapel_core.django.cdn.claims.update`.
+Reconcile: `manage.py cdn_claims_sync --model listings.Listing`
+(`listings_backfill_cdn_refs` is a deprecated alias until 0.32.0).
+
+**Upgrading to 0.31.0**: pause the CDN sweep → deploy and migrate (`0012`,
+two `AlterField`s, no DDL on PostgreSQL) → `cdn_claims_sync` → run it again,
+it must report `added: 0` → restore the sweep. Proven against the real sweep
+in `tests/test_cdn_claims.py` (`cdn_claim_proof = "require"`).
 
 ### Admin categories — `@access` declarations (admin-suite AS-5)
 
@@ -354,6 +374,7 @@ through `StapelModelAdmin`.
 - **Don't bypass the settings namespace** with import-time `os.getenv`, and
   don't skip `transition_to` (it emits the index events). Assigning `status`
   directly is how a takedown used to happen silently.
+- **Don't publish a CDN claim by hand** (`sync_cdn_refs`): the ref fields own it.
 - **Don't write `features_search` by hand** — it is derived from `features`
   (`Listing.rebuild_features_search`). Write the source; the projection
   follows on save.

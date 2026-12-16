@@ -55,7 +55,9 @@ dependencies = [
     # is the gate.
     # 0.99.0: falsy docstring examples reach the contract (the committed
     # examples rely on it) and errors.json carries declared param_types.
-    "stapel-core>=0.99.3,<1.0",
+    # 0.105.0: `CdnRefListField` + `CdnClaim` — `images` / `images_draft`
+    # claim their CDN refs by construction (and the migration imports the field).
+    "stapel-core>=0.105.0,<1.0",
     # attributes 0.3.x caps `stapel-core<0.12`, which made stapel-listings
     # unresolvable next to any modern core (stapel-categories 0.5.4 hit the
     # same wall and moved the same way).
@@ -120,6 +122,15 @@ Issues = "https://github.com/usestapel/stapel-listings/issues"
 
 [project.optional-dependencies]
 all = []
+# What the TEST SUITE needs (installed by every CI job that runs pytest).
+test = [
+    "pytest",
+    "pytest-django",
+    "pytest-cov",
+    "stapel-tools>=0.86.0,<1",
+    # the media-claim proofs run the real CDN sweep (stapel_cdn.testing.sweep_survival)
+    "stapel-cdn>=0.33.0,<1.0",
+]
 
 [tool.setuptools]
 package-dir = {"stapel_listings" = "."}
@@ -144,6 +155,9 @@ ignore = ["E501"]
 
 [tool.pytest.ini_options]
 django_find_project = false
+# Every claim model of this package must be proven by a sweep-survival test
+# (tests/test_cdn_claims.py); a whole run with an unproven one is red.
+cdn_claim_proof = "require"
 addopts = "--tb=short -q --import-mode=importlib"
 
 [tool.coverage.run]
