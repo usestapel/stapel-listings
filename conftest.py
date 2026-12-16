@@ -1,4 +1,6 @@
 def pytest_configure(config):
+    import tempfile
+
     from django.conf import settings
 
     from stapel_core.testing import BASE_REST_FRAMEWORK
@@ -27,6 +29,9 @@ def pytest_configure(config):
                 # not installed. Listings depends on its value-validation engine
                 # and feature-type registry.
                 "stapel_listings",
+                # The real CDN (test extra): the media-claim proofs run its
+                # sweep (tests/test_cdn_claims.py, stapel_cdn.testing).
+                "stapel_cdn",
             ],
             AUTH_USER_MODEL="users.User",
             STATIC_URL="/static/",
@@ -62,7 +67,12 @@ def pytest_configure(config):
             MIGRATION_MODULES={
                 "users": None,
                 "listings": None,
+                "cdn": None,
             },
+            # REQUIRE_DECODER off: the proofs need the claim path, not libvips
+            # on the runner. MEDIA_ROOT is a scratch dir per session.
+            STAPEL_CDN={"ASSET_TYPES": ("product",), "REQUIRE_DECODER": False},
+            MEDIA_ROOT=tempfile.mkdtemp(prefix="stapel_listings_media_"),
             # A harness that writes its own settings must still carry core's
             # exception handler, or DRF's default takes over and every refusal
             # no view code raises — 401/403 from authenticators and permission
@@ -97,6 +107,8 @@ def pytest_configure(config):
                 json.loads(schema_file.read_text(encoding="utf-8")),
             )
 
+
+import copy  # noqa: E402
 
 import pytest  # noqa: E402
 
@@ -187,7 +199,9 @@ def stub_categories():
     from stapel_core.comm import register_function
     from stapel_core.comm.registry import function_registry
 
-    feature_defs = [dict(d) for d in DEFAULT_FEATURE_DEFS]
+    # Deep: a test that reshapes a def's nested `config` must not reshape
+    # the module default every later test starts from.
+    feature_defs = copy.deepcopy(DEFAULT_FEATURE_DEFS)
     revision = {"n": 1}
 
     def provider(payload):

@@ -1,31 +1,46 @@
-"""``listings_backfill_cdn_refs`` — the one-time pass claiming CDN media for
-listings written before ``Listing.save()`` announced claims (0.14.0, see
-``tests/test_cdn_ref_sync.py`` for the save()-time sync these rows predate).
+"""The pass that re-asserts listing claims: since 0.31.0 stapel-core's
+``cdn_claims_sync`` (``listings_backfill_cdn_refs`` is its deprecated alias
+until 0.32.0).
 
-Every event carries ``old_hashes=[]``: the backfill only ever ADDS claims
+Every event carries ``old_hashes=[]``: the pass only ever ADDS claims
 (``apply_ref_sync``'s ``to_remove = old - new`` is empty by construction), so
 a rerun — or a run over rows the save-path already claimed — is a no-op on
-the CDN side, never a release.
+the CDN side, never a release. The measured path against the real CDN
+(``added: 0`` on the second run) is proven in ``tests/test_cdn_claims.py``.
 """
+import json
+from io import StringIO
+
 import pytest
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.utils import timezone
 
 from stapel_listings.models import Listing
-from stapel_listings.services.cdn_refs_backfill import backfill_cdn_refs
+
+from .refs import R
 
 pytestmark = pytest.mark.django_db
 
 
+@pytest.fixture(autouse=True)
+def _over_the_bus():
+    """Without the ``cdn.refs_sync`` Function the pass publishes on the bus
+    (``sync_cdn_refs``), which ``capture_sync`` records."""
+    from stapel_core.comm import function_registry
+
+    saved = function_registry._providers.pop("cdn.refs_sync", None)
+    yield
+    if saved is not None:
+        function_registry._providers["cdn.refs_sync"] = saved
+
+
 def _legacy_listing(user, **fields) -> Listing:
-    """A row shaped like pre-0.14.0 data: image refs present, nothing ever
-    claimed — inserted via ``bulk_create`` so ``Listing.save()``'s ref sync
-    (this release's 0.14.0 fix) never runs."""
+    """A row whose claim never reached the CDN: written in the test's
+    transaction, whose on-commit publish never runs."""
     defaults = {"owner": user, "category_id": "7"}
     defaults.update(fields)
-    listing = Listing(**defaults)
-    Listing.objects.bulk_create([listing])
-    return Listing.all_objects.get(pk=listing.pk)
+    return Listing.objects.create(**defaults)
 
 
 @pytest.fixture
@@ -36,7 +51,7 @@ def capture_sync(monkeypatch):
 
     def fake_sync(service, entity_type, entity_id, old_refs, new_refs):
         calls.append(
-            (service, entity_type, entity_id, list(old_refs), set(new_refs))
+            (service, entity_type, str(entity_id), list(old_refs), set(new_refs))
         )
         return ref_sync.RefSyncResult(ok=True)
 
@@ -44,73 +59,83 @@ def capture_sync(monkeypatch):
     return calls
 
 
-class TestBackfillService:
+def _sync(*args):
+    out = StringIO()
+    call_command("cdn_claims_sync", "--model", "listings.Listing", "--json", *args, stdout=out)
+    return json.loads(out.getvalue())["totals"]
+
+
+class TestBackfillPass:
     def test_claims_union_of_published_and_draft(self, user, capture_sync):
         listing = _legacy_listing(
             user,
-            images=["product/pub1"],
-            images_draft=["product/dr1", "product/pub1"],
+            images=[R("product/pub1")],
+            images_draft=[R("product/dr1"), R("product/pub1")],
         )
-        result = backfill_cdn_refs()
+        result = _sync()
         assert capture_sync == [
-            ("listings", "listing", listing.pk, [], {"product/pub1", "product/dr1"})
+            ("listings", "listing", str(listing.pk), [], {R("product/pub1"), R("product/dr1")})
         ]
-        assert result == {"candidates": 1, "published": 1, "failed": 0}
+        assert (result["claims"], result["published"], result["failed"]) == (1, 1, 0)
 
     def test_skips_rows_without_images(self, user, capture_sync):
         _legacy_listing(user)
-        result = backfill_cdn_refs()
+        result = _sync()
         assert capture_sync == []
-        assert result == {"candidates": 0, "published": 0, "failed": 0}
+        assert (result["claims"], result["published"]) == (0, 0)
 
     def test_skips_soft_deleted_rows(self, user, capture_sync):
         _legacy_listing(
-            user, images_draft=["product/gone"], deleted_at=timezone.now()
+            user, images_draft=[R("product/gone")], deleted_at=timezone.now()
         )
-        result = backfill_cdn_refs()
+        result = _sync()
         assert capture_sync == []
-        assert result == {"candidates": 0, "published": 0, "failed": 0}
+        assert result["claims"] == 0
 
     def test_dry_run_publishes_nothing(self, user, capture_sync):
-        _legacy_listing(user, images_draft=["product/a1"])
-        result = backfill_cdn_refs(dry_run=True)
+        _legacy_listing(user, images_draft=[R("product/a1")])
+        result = _sync("--dry-run")
         assert capture_sync == []
-        assert result == {"candidates": 1, "published": 0, "failed": 0}
+        assert (result["claims"], result["published"]) == (1, 0)
 
     def test_limit_bounds_the_pass(self, user, capture_sync):
-        _legacy_listing(user, images_draft=["product/a1"])
-        _legacy_listing(user, images_draft=["product/b2"])
-        result = backfill_cdn_refs(limit=1)
+        _legacy_listing(user, images_draft=[R("product/a1")])
+        _legacy_listing(user, images_draft=[R("product/b2")])
+        result = _sync("--limit", "1")
         assert len(capture_sync) == 1
-        assert result == {"candidates": 1, "published": 1, "failed": 0}
+        assert result["published"] == 1
 
-    def test_bus_failure_counted_not_raised(self, user, monkeypatch):
-        """The real helper degrades a dead bus to ok=False; the backfill
-        counts it as failed and keeps going instead of raising."""
+    def test_is_additive_and_rerunnable(self, user, capture_sync):
+        _legacy_listing(user, images_draft=[R("product/a1")])
+        _sync()
+        _sync()
+        assert len(capture_sync) == 2
+        assert all(old == [] for *_, old, _ in capture_sync)
+
+    def test_bus_failure_fails_the_run(self, user, monkeypatch):
+        """The real helper degrades a dead bus to ok=False; the pass counts
+        every row and exits non-zero (rerun once the bus is up)."""
         import stapel_core.bus as bus
 
         def boom(topic, event):
             raise RuntimeError("bus down")
 
         monkeypatch.setattr(bus, "publish", boom)
-        _legacy_listing(user, images_draft=["product/a1"])
-        _legacy_listing(user, images_draft=["product/b2"])
-        result = backfill_cdn_refs()
-        assert result == {"candidates": 2, "published": 0, "failed": 2}
+        _legacy_listing(user, images_draft=[R("product/a1")])
+        _legacy_listing(user, images_draft=[R("product/b2")])
+        with pytest.raises(CommandError, match="2 claim publish"):
+            _sync()
 
 
-class TestBackfillCommand:
-    def test_command_reports_counts(self, user, capture_sync, capsys):
-        _legacy_listing(user, images_draft=["product/a1"])
-        call_command("listings_backfill_cdn_refs")
-        out = capsys.readouterr().out
-        assert "1 candidate(s)" in out
-        assert "claimed 1" in out
+class TestDeprecatedAlias:
+    def test_the_alias_runs_the_core_pass(self, user, capture_sync):
+        _legacy_listing(user, images_draft=[R("product/a1")])
+        err = StringIO()
+        call_command("listings_backfill_cdn_refs", stdout=StringIO(), stderr=err)
+        assert "deprecated" in err.getvalue()
         assert len(capture_sync) == 1
 
-    def test_command_dry_run(self, user, capture_sync, capsys):
-        _legacy_listing(user, images_draft=["product/a1"])
-        call_command("listings_backfill_cdn_refs", "--dry-run")
-        out = capsys.readouterr().out
-        assert "would claim" in out
+    def test_the_alias_dry_run(self, user, capture_sync):
+        _legacy_listing(user, images_draft=[R("product/a1")])
+        call_command("listings_backfill_cdn_refs", "--dry-run", stdout=StringIO(), stderr=StringIO())
         assert capture_sync == []

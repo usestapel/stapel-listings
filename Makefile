@@ -35,10 +35,16 @@ PYTHON ?= python3
 # human half, the only file a person edits — plus the artifacts above. The
 # badge row, the version, the surface counts and every doc link are generated,
 # so they cannot lag a release the way a hand-written README always has.
+# llms.txt token ceiling, read by tests/test_contract.py too (one source).
+# 4100, not the 4000 default: core 0.105 added a core-owned error code
+# (error.403.delegation_scope) to the errors section this module renders, and
+# that alone put the file 5 tokens over.
+LLMS_BUDGET ?= 4100
+
 contract:
 	$(PYTHON) -m stapel_listings._codegen --out docs
 	$(PYTHON) -m stapel_tools.surface . --patch
-	$(PYTHON) -m stapel_tools.llms_txt . --out docs
+	$(PYTHON) -m stapel_tools.llms_txt . --out docs --budget $(LLMS_BUDGET)
 	$(PYTHON) -m stapel_tools.readme .
 
 # Drift gate: regenerate the triad into a temp dir and diff against the
@@ -55,7 +61,7 @@ contract-check:
 	done; \
 	rm -rf "$$tmp"; \
 	$(PYTHON) -m stapel_tools.surface . --patch --check || rc=1; \
-	$(PYTHON) -m stapel_tools.llms_txt . --check || rc=1; \
+	$(PYTHON) -m stapel_tools.llms_txt . --check --budget $(LLMS_BUDGET) || rc=1; \
 	$(PYTHON) -m stapel_tools.readme . --check || rc=1; \
 	if [ $$rc -eq 0 ]; then echo "contract-check: docs/{schema,schema.v2,flows,errors,capabilities,llms.txt} + README.md up to date"; fi; \
 	exit $$rc

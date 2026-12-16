@@ -31,7 +31,7 @@ pip install stapel-listings
 | Config axes | 3 |
 | Usage surface | 11 |
 | Extension points | 8 |
-| Error codes | 73 |
+| Error codes | 74 |
 | Fleet dependencies | [`stapel-attributes`](https://github.com/usestapel/stapel-attributes) · [`stapel-categories`](https://github.com/usestapel/stapel-categories) (optional) · [`stapel-core`](https://github.com/usestapel/stapel-core) |
 
 ## Documentation

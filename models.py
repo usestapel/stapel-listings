@@ -30,6 +30,7 @@ from django.db import models, transaction
 from django.utils import timezone
 
 from stapel_core.comm import mutate_and_emit
+from stapel_core.django.cdn import CdnClaim, CdnRefListField
 
 from .conf import listings_settings
 
@@ -347,16 +348,6 @@ INDEXED_CONTENT_FIELDS: frozenset[str] = frozenset(
 )
 
 
-# Fields whose write can move the set of CDN media this listing claims. The
-# claimed set is the UNION of ``images`` and ``images_draft`` — a photo still
-# on the published side stays claimed while an edit drops it from the draft —
-# and it is empty once the listing is (soft- or hard-) deleted. Changes are
-# announced on the ``stapel.cdn.ref-sync`` topic (``sync_cdn_refs``) so
-# stapel-cdn's orphan sweeper never reaps a claimed photo and does reap a
-# dropped one.
-CDN_REF_FIELDS: frozenset[str] = frozenset({"images", "images_draft", "deleted_at"})
-
-
 class TransitionError(Exception):
     """Raised when a lifecycle transition is not permitted."""
 
@@ -515,8 +506,9 @@ class Listing(models.Model):
     # because anonymous viewers leave no row and must still be counted.
     view_count = models.PositiveIntegerField(default=0, editable=False)
 
-    # Opaque list of CDN image references (validated/synced by stapel-cdn).
-    images = models.JSONField(blank=True, null=True, default=list)
+    # Opaque list of CDN image references (`<type>/<hash>`), claimed with the
+    # CDN by construction together with `images_draft` (see `cdn_claim`).
+    images = CdnRefListField(blank=True, null=True)
 
     # Generic, optional geo fields (geo is an app-layer concern; no hard dep).
     location_id = models.CharField(max_length=64, blank=True, default="")
@@ -560,7 +552,7 @@ class Listing(models.Model):
     price_draft = models.DecimalField(
         max_digits=12, decimal_places=2, null=True, blank=True
     )
-    images_draft = models.JSONField(blank=True, null=True, default=list)
+    images_draft = CdnRefListField(blank=True, null=True)
     location_id_draft = models.CharField(max_length=64, blank=True, default="")
     location_label_draft = models.CharField(max_length=255, blank=True, default="")
     geohash_draft = models.CharField(max_length=12, blank=True, default="")
@@ -580,6 +572,19 @@ class Listing(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    # One claim per listing under the frozen key `listings/listing/<pk>` (the
+    # key the hand-rolled sync wrote before 0.31.0; a test pins it): the UNION
+    # of `images` and `images_draft` — a photo still on the published side
+    # stays claimed while an edit drops it from the draft — and nothing once
+    # the listing is soft-deleted. Published on commit by the ref fields, so a
+    # rolled-back write moves nothing.
+    cdn_claim = CdnClaim(
+        service="listings", entity_type="listing",
+        live=lambda listing: listing.deleted_at is None,
+        watch=("deleted_at",),
+        proof="tests/test_cdn_claims.py::test_listing_photos_survive_the_sweep",
+    )
 
     class Meta:
         indexes = [
@@ -710,15 +715,6 @@ class Listing(models.Model):
                 update_fields = list(update_fields) + ["features_search"]
                 kwargs["update_fields"] = update_fields
 
-        # CDN media claims: capture the claimed set the stored row holds
-        # BEFORE the write, announce the difference after it succeeds.
-        touches_refs = self._touches(update_fields, CDN_REF_FIELDS)
-        old_refs = (
-            self._stored_cdn_image_refs()
-            if touches_refs and not self._state.adding
-            else set()
-        )
-
         # Index-boundary detector (the Д50 lesson): a status write that crosses
         # INDEXED_STATUSES must emit published/removed WHEREVER it happens, not
         # only inside transition_to. `Listing.status = "archived"; save()` — an
@@ -768,9 +764,6 @@ class Listing(models.Model):
                     events.emit_listing_removed(self, reason=self.status)
                 else:
                     events.emit_listing_updated(self)
-
-        if touches_refs:
-            self._sync_cdn_image_refs(self.pk, old_refs, self.cdn_image_refs())
 
     @staticmethod
     def _touches(update_fields, names: set[str] | frozenset[str]) -> bool:
@@ -843,68 +836,12 @@ class Listing(models.Model):
 
     # -- CDN media claims ---------------------------------------------------
 
-    @staticmethod
-    def _cdn_refs_of(images, images_draft, deleted_at) -> set[str]:
-        """The CDN references a row with these values claims.
-
-        ``images`` / ``images_draft`` hold opaque ``<type>/<hash>`` strings —
-        exactly the ref form stapel-cdn's ``apply_ref_sync`` resolves — stored
-        verbatim from ``@stapel/cdn-react``'s upload bag, so the stored value
-        IS the ref: no re-derivation, only non-string/empty junk is skipped.
-        The claim is the union of both sides (a photo dropped from the draft
-        but still published stays claimed), and a deleted listing claims
-        nothing.
-        """
-        if deleted_at is not None:
-            return set()
-        return {
-            item
-            for source in (images or [], images_draft or [])
-            for item in source
-            if isinstance(item, str) and item
-        }
-
     def cdn_image_refs(self) -> set[str]:
-        """The ``<type>/<hash>`` references this listing currently claims."""
-        return self._cdn_refs_of(self.images, self.images_draft, self.deleted_at)
+        """The ``<type>/<hash>`` references this listing currently claims:
+        the union of ``images`` and ``images_draft``, empty once deleted."""
+        from stapel_core.django.cdn.claims import claim_refs
 
-    def _stored_cdn_image_refs(self) -> set[str]:
-        """The claimed set as the DATABASE row stands (pre-write baseline)."""
-        stored = (
-            type(self)
-            .all_objects.filter(pk=self.pk)
-            .values("images", "images_draft", "deleted_at")
-            .first()
-        )
-        if stored is None:
-            return set()
-        return self._cdn_refs_of(
-            stored["images"], stored["images_draft"], stored["deleted_at"]
-        )
-
-    @staticmethod
-    def _sync_cdn_image_refs(entity_id, old_refs: set[str], new_refs: set[str]) -> None:
-        """Announce a claim change to stapel-cdn; never blocks the write.
-
-        Same graceful discipline as ``compute_geohash_draft`` (0.7.1): the
-        helper already degrades a failed bus publish to ``ok=False`` and a
-        warning (Kafka replays when CDN catches up); anything it raises anyway
-        is logged here, because a listing write must never fail over media
-        bookkeeping. Fired after the row write, mirroring stapel-profiles'
-        avatar sync.
-        """
-        if old_refs == new_refs:
-            return
-        try:
-            from stapel_core.django.cdn.ref_sync import sync_cdn_refs
-
-            sync_cdn_refs(
-                "listings", "listing", entity_id, sorted(old_refs), sorted(new_refs)
-            )
-        except Exception:
-            logger.warning(
-                "CDN ref sync failed for listing %s", entity_id, exc_info=True
-            )
+        return set(claim_refs(self))
 
     def rebuild_features_search(self) -> bool:
         """Re-derive ``features_search`` from ``features``; True if it moved.
@@ -1067,16 +1004,9 @@ class Listing(models.Model):
                 events.emit_listing_removed(self, reason="deleted")
 
     def hard_delete(self, using=None, keep_parents=False):
-        """Physically delete the row, releasing every CDN media claim.
-
-        Bypasses ``save()``, so it announces the release itself. A row that
-        was already soft-deleted claims nothing (``cdn_image_refs`` is empty),
-        so this is a no-op for it — the soft delete released the refs.
-        """
-        entity_id = self.pk
-        old_refs = self.cdn_image_refs()
-        super().delete(using=using, keep_parents=keep_parents)
-        self._sync_cdn_image_refs(entity_id, old_refs, set())
+        """Physically delete the row. Its CDN claim is released on commit by
+        the ref fields, like any queryset or cascade delete of a listing."""
+        return super().delete(using=using, keep_parents=keep_parents)
 
     def restore(self):
         """Undo a soft delete; emits ``listing.published`` if the row is in an
