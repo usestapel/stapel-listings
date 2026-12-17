@@ -39,6 +39,11 @@ jobs:
       - name: Import check
         run: python -c "import stapel_listings; print('import OK')"
 
+      # stapel-cdn[images] (test extra) needs the libvips system library: the CDN
+      # re-encodes every upload with it, and the media-claim proofs upload.
+      - name: libvips for the test extra
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libvips-dev
+
       - name: Install test dependencies (the declared `test` extra)
         run: pip install -e ".[test]"
 
@@ -108,6 +113,11 @@ jobs:
 
       - name: Import check
         run: python -c "import stapel_listings; print('import OK')"
+
+      # stapel-cdn[images] (test extra) needs the libvips system library: the CDN
+      # re-encodes every upload with it, and the media-claim proofs upload.
+      - name: libvips for the test extra
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libvips-dev
 
       - name: Install test dependencies (the declared `test` extra)
         run: pip install -e ".[test]"
