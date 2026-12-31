@@ -255,6 +255,21 @@ def test_more_refs_than_one_question_takes(user, ownership):
 # ── what changes while the CDN is asked ───────────────────────────────────
 
 
+def test_a_write_made_meanwhile_is_not_written_over(user, ownership):
+    own = picture(user)
+    listing = Listing.objects.create(owner=user, title_draft="old")
+
+    def meanwhile(payload):
+        row = Listing.objects.get(pk=listing.pk)
+        row.title_draft, row.status = "meanwhile", ListingStatus.ARCHIVED
+        row.save()
+
+    ownership(before=meanwhile)
+    assert _add(user, listing, own).status_code == 200
+    listing.refresh_from_db()
+    assert (listing.title_draft, listing.status, listing.images_draft) == ("meanwhile", "archived", [own])
+
+
 def test_media_stored_meanwhile_is_not_written_over(user, ownership):
     old, own = picture(user, "old"), picture(user)
     listing = Listing.objects.create(owner=user, images=[old])
@@ -290,8 +305,84 @@ def test_what_a_host_sets_on_the_row_before_save_is_stored(user, adds_a_file):
     assert (listing.moderation_status, listing.description_draft) == ("pending", "set by host")
 
 
-def test_a_row_removed_meanwhile_is_404(user, ownership):
+def test_host_values_and_a_write_made_meanwhile_are_both_kept(user, ownership):
+    refs = [picture(user, str(n)) for n in range(4)]
+    listing = Listing.objects.create(owner=user, images_draft=refs[:1], draft_meta={"a": 1})
+
+    def stored(payload):
+        row = Listing.objects.get(pk=listing.pk)
+        if len(calls) == 1:  # dropping a held ref makes it ask a second time
+            row.images_draft, row.title_draft, row.draft_meta = [], "first", {"a": 2}
+        else:
+            row.title_draft = f"{row.title_draft}+"
+        row.status = ListingStatus.ARCHIVED
+        row.save()
+
+    def save(serializer, **data):
+        serializer.initial_data = data
+        serializer.is_valid(raise_exception=True)
+        # one is set, one is changed in place
+        serializer.instance.moderation_status = "pending"
+        serializer.instance.draft_meta["host"] = len(calls)
+        serializer.save()
+        listing.refresh_from_db()
+        return listing.title_draft, listing.status, listing.moderation_status
+
+    calls = ownership(before=stored)
+    serializer = ListingDraftSerializer(Listing.objects.get(pk=listing.pk), data={}, partial=True,
+                                        context=_as(user))
+    assert save(serializer, images_draft=refs[:2], draft_meta={"sent": 1}, language="de") == (
+        "first+", "archived", "pending")
+    assert len(calls) == 2 and listing.images_draft == refs[:2]
+    assert listing.draft_meta == {"a": 1, "host": 0, "sent": 1}  # the host's value is the base
+    # what the first save stored is not taken for the host's in the second
+    del serializer._validated_data
+    Listing.objects.filter(pk=listing.pk).update(language="fr")
+    assert save(serializer, images_draft=refs[:3]) == ("first++", "archived", "pending")
+    assert listing.language == "fr"
+
+
+def test_remembering_the_row_costs_no_query(user, django_assert_num_queries):
+    Listing.objects.create(owner=user)
+    row = Listing.objects.only("id", "images_draft").get()
+    with django_assert_num_queries(0):
+        ListingDraftSerializer(row)
+        ListingDraftSerializer(Listing.objects.all(), many=True)
+
+
+@pytest.mark.parametrize("given", ["deferred", "another row"])
+def test_only_a_known_value_can_be_the_hosts(user, ownership, given):
+    """A field loaded later, or a row the serializer was not made for."""
+    listing = Listing.objects.create(owner=user, title_draft="old")
+    row = Listing.objects.get(pk=listing.pk)
+    first = Listing.objects.defer("title_draft").get(pk=listing.pk)
+    if given == "another row":
+        first = Listing.objects.create(owner=user)
+    serializer = ListingDraftSerializer(first, data={"images_draft": [picture(user)]},
+                                        partial=True, context=_as(user))
+    serializer.is_valid(raise_exception=True)
+
+    def meanwhile(payload):
+        row = Listing.objects.get(pk=listing.pk)
+        row.title_draft = "meanwhile"
+        row.save()
+
+    ownership(before=meanwhile)
+    if given == "deferred":
+        assert first.title_draft == "old"
+        serializer.save()
+    else:
+        serializer.update(row, serializer.validated_data)
+    listing.refresh_from_db()
+    assert listing.title_draft == "meanwhile" and len(listing.images_draft) == 1
+
+
+def test_a_listing_deleted_meanwhile_stays_deleted(user, ownership):
     own = picture(user)
+    listing = Listing.objects.create(owner=user)
+    ownership(before=lambda p: Listing.objects.get(pk=listing.pk).delete())
+    _add(user, listing, own)
+    assert Listing.all_objects.get(pk=listing.pk).deleted_at is not None
     gone = Listing.objects.create(owner=user)
     ownership(before=lambda p: Listing.objects.get(pk=gone.pk).hard_delete())
     assert said(_add(user, gone, own)) == (404, "error.404.listing_not_found")

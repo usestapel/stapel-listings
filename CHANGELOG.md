@@ -73,15 +73,17 @@ because a client has to handle two new answers and hosts pinned `<0.32` move the
 - An edit asks only about refs that neither `images` nor `images_draft` holds. Keeping,
   reordering and dropping the others works also while the CDN is silent, as do publishing and
   restoring. A ref that both sides dropped is a new one when it comes back.
-- An edit through the serializer that asked the CDN reads `images`, `images_draft`,
-  `draft_meta`, `countable` and `stock_quantity` again after the answer; what the edit does not
-  send of them stays as stored meanwhile. `save()`, which all endpoints use, merges `draft_meta`
-  into the value stored now and decides `countable` / `stock_quantity` by it: 400 when they do
+- An edit through the serializer that asked the CDN reads the row again after the answer. Fields
+  the edit does not send keep what was stored meanwhile, a changed status or a deletion too.
+  `save()`, which all endpoints use, merges `draft_meta` into the value stored now and decides `countable` / `stock_quantity` by it: 400 when they do
   not fit. Not so where a subclass' `validate()` changes one of these three after `super()`, or
   where validated data goes to `update()` directly: what validation completed from the older row
   is stored then. When a held file was dropped meanwhile, it asks at most once more.
-- What a host sets on `serializer.instance` before `save()` is stored as before, except in those
-  five fields when the edit asked the CDN: pass them to `save(field=value)`.
+- What a host sets on `serializer.instance` before `save()` is stored as before, over the row
+  read again. What it set before it made the serializer (in `get_object()`, for example), on a
+  deferred field or on another row it gives to `update()`, for example under `many=True`, cannot
+  be told apart and is lost when the edit asked the CDN: pass it to `save(field=value)`, or put it
+  into the data given to `update()`.
 - A file without an uploader may be added when the CDN says that it is shared (`shared` in
   `cdn.ownership`, stapel-cdn 0.37).
 - `listings_backfill_cdn_refs`: its removal was announced for 0.32.0 and is put off to 0.33.0.
@@ -95,9 +97,8 @@ because a client has to handle two new answers and hosts pinned `<0.32` move the
 - The claims of a listing are those of 0.31.0 and name no uploader. stapel-cdn from 0.37
   keeps an uploaded file whose last claim was a listing's and does not delete it by age.
 - A repeated `POST listings/` after an answer that got lost makes a second listing, as before.
-- As in 0.31.0 an edit writes the whole row. Apart from the five fields above, what another
-  request stores while the CDN is asked is written over, a changed status or a deletion too.
-  The admin form and an edit that adds no file read nothing again.
+- The admin form does not read the row again: it writes the whole form, as in 0.31.0, also over
+  what was stored while the CDN was asked. An edit that adds no file does not either.
 - Refs inside `draft_meta` or a text are not looked at.
 
 ## [0.31.0] — 2026-12-16

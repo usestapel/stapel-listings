@@ -348,13 +348,14 @@ when `cdn.ownership` says that its account uploaded the file, or that the file i
 Not theirs or unknown: 403 `listing_image_not_owned`. No complete answer: 503
 `listing_image_unavailable`. The write stores nothing in either case; `many=True` asks about
 all rows before it creates the first (`ListingDraftListSerializer`). After the answer an
-update through the serializer reads `images`, `images_draft`, `draft_meta`, `countable` and
-`stock_quantity` again, and only these: other values set on `serializer.instance` before `save()`
-are stored, values of these five go to `save(field=value)`. `save()` then merges `draft_meta` into
-the stored value and decides `countable` / `stock_quantity` by it (400 when they do not fit),
+update through the serializer reads the row again and puts back what the host set on
+`serializer.instance` since it made the serializer. What it set earlier (in `get_object()`), on a
+deferred field or on another row it gives to `update()` (`many=True`) cannot be told apart and is
+lost: pass it to `save(field=value)` or in the data of `update()`. `save()` then
+merges `draft_meta` into the stored value and decides `countable` / `stock_quantity` by it (400 when they do not fit),
 unless a subclass' `validate()` changed one of the three; validated data given to `update()`
-directly keeps what validation completed from the older row. The admin form reads nothing
-again; it takes only lists of strings. Refs in `images` or
+directly keeps what validation completed from the older row. The admin form does not read the
+row again; it takes only lists of strings. Refs in `images` or
 `images_draft` pass without a question. A deployment counts as one with a CDN when
 `cdn.ownership`, `cdn.describe_many` or `cdn.describe` is registered or routed; over a bus always,
 unless `MEDIA_FUNCTION` is `""` (checks `W002`, `W003`). A host that routes only other `cdn.*`

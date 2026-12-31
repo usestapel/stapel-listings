@@ -9,6 +9,7 @@ per-field validation in the ``save-draft`` view with declarative DRF fields.
 import decimal
 import json
 from contextlib import contextmanager
+from copy import deepcopy
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from drf_spectacular.extensions import OpenApiSerializerFieldExtension
@@ -658,10 +659,32 @@ class ListingDraftSerializer(serializers.ModelSerializer):
 
     #: What :meth:`_decide` completes from the stored row.
     _DECIDED = ("countable", "stock_quantity", "draft_meta")
-    #: What is read again after the CDN was asked. Not the whole row: values a host
-    #: set on ``serializer.instance`` before ``save()`` are to be stored.
-    _READ_AGAIN = ("images", "images_draft", *_DECIDED)
     _sent = _decided = None
+    #: The row this serializer was given and a copy of its values.
+    _known = (None, {})
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._remember(self.instance)
+
+    @staticmethod
+    def _values(row) -> dict:
+        """The loaded column values of ``row``; a deferred one is not fetched."""
+        names = (field.attname for field in row._meta.concrete_fields)
+        return {name: row.__dict__[name] for name in names if name in row.__dict__}
+
+    def _remember(self, row) -> None:
+        self._known = (row, deepcopy(self._values(row))) if isinstance(row, Listing) else (None, {})
+
+    def _read_again(self, row) -> None:
+        """Take what was stored since, except where the host set a value on ``row``."""
+        known_row, known = self._known
+        mine = {name: value for name, value in self._values(row).items()
+                if row is known_row and name in known and value != known[name]}
+        row.refresh_from_db()
+        self._remember(row)
+        for name, value in mine.items():
+            setattr(row, name, value)
 
     def validate(self, attrs):
         self._sent = {name: attrs[name] for name in self._DECIDED if name in attrs}
@@ -779,7 +802,9 @@ class ListingDraftSerializer(serializers.ModelSerializer):
         with self._one_write():
             if self._check_images(self.instance, {**self.validated_data, **kwargs}):
                 self._decide_again()
-            return super().save(**kwargs)
+            saved = super().save(**kwargs)
+            self._remember(saved)
+            return saved
 
     def create(self, validated_data):
         self._check_images(None, validated_data)
@@ -793,7 +818,7 @@ class ListingDraftSerializer(serializers.ModelSerializer):
 
     def _check_images(self, row, *writes) -> bool:
         """Refuse files of ``writes`` that may not be added to ``row`` (``None``: new
-        listings). Whether ``_READ_AGAIN`` was read again, which happens after a question."""
+        listings). Whether ``row`` was read again, which happens after a question."""
         refs = list(dict.fromkeys(
             ref for values in writes
             for name in ("images", "images_draft") for ref in (values.get(name) or [])
@@ -823,7 +848,7 @@ class ListingDraftSerializer(serializers.ModelSerializer):
             media.refuse_unproven(missing, answers)
             if row is not None:
                 try:
-                    row.refresh_from_db(fields=self._READ_AGAIN)
+                    self._read_again(row)
                 except Listing.DoesNotExist:
                     raise StapelServiceError(404, ERR_404_LISTING_NOT_FOUND) from None
                 read_again = True
