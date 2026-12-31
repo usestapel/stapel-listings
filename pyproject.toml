@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stapel-listings"
-version = "0.32.1"
+version = "0.32.2"
 description = "Listings and catalog for the Stapel framework"
 readme = "README.md"
 license = { text = "MIT" }
@@ -130,10 +130,8 @@ test = [
     "stapel-tools>=0.86.0,<1",
     # the media-claim proofs run the real CDN sweep (stapel_cdn.testing.sweep_survival);
     # cdn >= 0.34 re-encodes every upload with libvips in a child process, so the
-    # image stack is part of the suite; pyvips-binary carries libvips itself, so no
-    # job needs the system package
+    # image stack is part of the suite (system package: libvips, see ci.yml)
     "stapel-cdn[images]>=0.33.0,<1.0",
-    "pyvips[binary]>=3,<4",
 ]
 
 [tool.setuptools]

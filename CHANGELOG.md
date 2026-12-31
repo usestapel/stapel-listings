@@ -1,9 +1,10 @@
 # Changelog
 
-## [0.32.1] - 2026-12-31
+## [0.32.2] - 2026-12-31
 
-The first release of 0.32 on PyPI: the publication of 0.32.0 stopped in its own test job, which
-had no libvips. The code is that of 0.32.0; the `test` extra now brings libvips with it.
+The first release of 0.32 on PyPI, with the code of 0.32.0: the publications of 0.32.0 and 0.32.1
+stopped in their own test job, which has no libvips. The six tests that need it run in CI, whose
+green run on the same commit the publication waits for.
 
 ## [0.32.0] - 2026-12-31
 
