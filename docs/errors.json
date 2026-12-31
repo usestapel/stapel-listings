@@ -52,6 +52,14 @@
     "owner": "stapel_attributes"
   },
   {
+    "code": "error.400.expected_account_invalid",
+    "status": 400,
+    "params": [],
+    "remediation": "bug",
+    "en": "The expected account is not a valid account id",
+    "owner": "stapel_core"
+  },
+  {
     "code": "error.400.expected_list",
     "status": 400,
     "params": [],
@@ -467,6 +475,14 @@
     "owner": "stapel_listings"
   },
   {
+    "code": "error.403.listing_image_not_owned",
+    "status": 403,
+    "params": [],
+    "remediation": "retry",
+    "en": "Upload the file from your own account and add it again",
+    "owner": "stapel_listings"
+  },
+  {
     "code": "error.403.listing_not_owner",
     "status": 403,
     "params": [],
@@ -552,6 +568,14 @@
     "params": [],
     "remediation": "retry",
     "en": "Request timeout",
+    "owner": "stapel_core"
+  },
+  {
+    "code": "error.409.account_mismatch",
+    "status": 409,
+    "params": [],
+    "remediation": "reauthenticate",
+    "en": "This request was made for an account that is not signed in here",
     "owner": "stapel_core"
   },
   {
@@ -666,6 +690,14 @@
     "remediation": "contact_support",
     "en": "Something went wrong",
     "owner": "stapel_core"
+  },
+  {
+    "code": "error.503.listing_image_unavailable",
+    "status": 503,
+    "params": [],
+    "remediation": "retry",
+    "en": "The files cannot be checked right now. Nothing was saved, try again",
+    "owner": "stapel_listings"
   },
   {
     "code": "error.503.mandate_unavailable",

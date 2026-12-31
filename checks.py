@@ -80,4 +80,43 @@ def check_view_dedup_cache(app_configs, **kwargs):
     ]
 
 
-__all__ = ["check_moderation_gate", "check_view_dedup_cache"]
+@checks.register(checks.Tags.security)
+def check_image_ownership(app_configs, **kwargs):
+    """W002 / W003: whether files added to a listing can be checked here.
+
+    Decided for ``inprocess`` and ``http``. Over a bus nothing at boot can see the
+    provider, and the WARNING of a refused write is the signal.
+    """
+    from stapel_core.comm import comm_setting, function_unreachable_reason
+
+    from .conf import listings_settings
+    from .services.media import OWNERSHIP_FUNCTION, cdn_configured
+
+    reason = function_unreachable_reason(OWNERSHIP_FUNCTION)
+    if not reason:
+        return []
+    if cdn_configured():
+        return [checks.Warning(
+            f"{OWNERSHIP_FUNCTION} is not reachable here ({reason}). Adding an image or "
+            "another file to a listing will answer error.503.listing_image_unavailable.",
+            hint="Upgrade stapel-cdn to >= 0.31.0 and, over http, route cdn.ownership and "
+                 "cdn.describe_many to it.",
+            id="stapel_listings.W002",
+        )]
+    split = (
+        comm_setting("FUNCTION_TRANSPORT", "inprocess") == "http"
+        or bool(comm_setting("FUNCTION_ROUTES", {}))
+    )
+    if not split or not listings_settings.MEDIA_FUNCTION:
+        return []
+    return [checks.Warning(
+        "No route leads to a stapel-cdn, so this deployment counts as one without it: "
+        "the files that requests add to a listing are not checked.",
+        hint="With a stapel-cdn in another service, add 'cdn.' to "
+             "STAPEL_COMM['FUNCTION_ROUTES']. Without one, set "
+             "STAPEL_LISTINGS['MEDIA_FUNCTION'] = ''.",
+        id="stapel_listings.W003",
+    )]
+
+
+__all__ = ["check_image_ownership", "check_moderation_gate", "check_view_dedup_cache"]

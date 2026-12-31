@@ -1,3 +1,9 @@
+def _has_cdn() -> bool:
+    from importlib.util import find_spec
+
+    return find_spec("stapel_cdn") is not None
+
+
 def pytest_configure(config):
     import tempfile
 
@@ -31,7 +37,7 @@ def pytest_configure(config):
                 "stapel_listings",
                 # The real CDN (test extra): the media-claim proofs run its
                 # sweep (tests/test_cdn_claims.py, stapel_cdn.testing).
-                "stapel_cdn",
+                *(["stapel_cdn"] if _has_cdn() else []),
             ],
             AUTH_USER_MODEL="users.User",
             STATIC_URL="/static/",
@@ -117,6 +123,16 @@ import pytest  # noqa: E402
 def api_client():
     from rest_framework.test import APIClient
     return APIClient()
+
+
+@pytest.fixture
+def without_cdn(monkeypatch):
+    """A deployment without a stapel-cdn: refs are opaque strings, nothing is asked."""
+    from stapel_core.comm import function_registry
+
+    for name in list(function_registry.names()):
+        if name.startswith("cdn."):
+            monkeypatch.delitem(function_registry._providers, name)
 
 
 @pytest.fixture

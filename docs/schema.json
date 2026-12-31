@@ -2587,6 +2587,14 @@
               "type": "string"
             }
           },
+          "images_withheld": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "readOnly": true
+          },
           "location_id_draft": {
             "type": "string",
             "maxLength": 64
@@ -2666,6 +2674,7 @@
           "created_at",
           "geohash_draft",
           "id",
+          "images_withheld",
           "moderation_status",
           "status",
           "updated_at"
@@ -3386,6 +3395,14 @@
             "items": {
               "type": "string"
             }
+          },
+          "images_withheld": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "readOnly": true
           },
           "location_id_draft": {
             "type": "string",

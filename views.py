@@ -597,7 +597,9 @@ class ListingViewSet(SerializerSeamMixin, viewsets.ModelViewSet):
         listing, error = self._get_own(request, pk)
         if error:
             return error
-        return StapelResponse(self.draft_serializer_class(listing).data)
+        return StapelResponse(self.draft_serializer_class(
+            listing, context=self.get_serializer_context()
+        ).data)
 
     @extend_schema(request=None, responses={200: ListingDraftSerializer})
     @action(detail=True, methods=["post"], url_path="save-draft",
@@ -613,7 +615,9 @@ class ListingViewSet(SerializerSeamMixin, viewsets.ModelViewSet):
         shape_error = _normalize_request_features_draft(request)
         if shape_error is not None:
             return shape_error
-        serializer = self.draft_serializer_class(listing, data=request.data, partial=True)
+        serializer = self.draft_serializer_class(
+            listing, data=request.data, partial=True, context=self.get_serializer_context()
+        )
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return StapelResponse(serializer.data)

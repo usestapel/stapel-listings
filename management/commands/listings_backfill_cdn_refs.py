@@ -6,7 +6,7 @@ Since 0.31.0 ``images`` / ``images_draft`` are ``CdnRefListField``s and the
 claim is re-asserted by the one generic pass,
 ``manage.py cdn_claims_sync --model listings.Listing`` (additive, idempotent,
 measured when the ``cdn.refs_sync`` Function is reachable). This alias runs
-exactly that and prints a deprecation line; it is removed in 0.32.0.
+exactly that and prints a deprecation line; it is removed in 0.33.0.
 ``--limit`` now bounds the rows scanned, not the rows that carry refs.
 """
 from django.core.management import call_command
@@ -15,7 +15,7 @@ from django.core.management.base import BaseCommand
 
 class Command(BaseCommand):
     help = (
-        "DEPRECATED (removed in 0.32.0): runs "
+        "DEPRECATED (removed in 0.33.0): runs "
         "`cdn_claims_sync --model listings.Listing`."
     )
 
@@ -28,7 +28,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         self.stderr.write(
             "listings_backfill_cdn_refs is deprecated and will be removed in "
-            "stapel-listings 0.32.0; run `manage.py cdn_claims_sync --model listings.Listing`."
+            "stapel-listings 0.33.0; run `manage.py cdn_claims_sync --model listings.Listing`."
         )
         argv = ["--model", "listings.Listing"]
         if options["limit"] is not None:

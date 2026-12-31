@@ -21,7 +21,7 @@ from stapel_attributes import (
     get_feature_dto_serializer_class,
 )
 from stapel_attributes import visibility
-from stapel_core.django.api.errors import StapelValidationError
+from stapel_core.django.api.errors import StapelServiceError, StapelValidationError
 from stapel_core.django.api.permissions import IsServiceRequest
 from stapel_core.django.api.serializers import StapelDataclassSerializer
 
@@ -38,6 +38,7 @@ from .errors import (
     ERR_400_FEATURES_DRAFT_SHAPE,
     ERR_400_FEATURES_DRAFT_UNKNOWN_SLUG,
     ERR_400_FEATURES_DRAFT_VALUE_SHAPE,
+    ERR_404_LISTING_NOT_FOUND,
 )
 from .models import (
     Favorite,
@@ -46,6 +47,7 @@ from .models import (
     validate_category_id as category_id_validator,
     validate_countable_stock,
 )
+from .services import media
 from .services.features import PRESENTATIONS, decorate_card_elements
 from .services.stock import STOCK_SOURCES
 
@@ -568,6 +570,7 @@ class ListingDraftSerializer(serializers.ModelSerializer):
     images_draft = serializers.ListField(
         child=serializers.CharField(), required=False, allow_empty=True
     )
+    images_withheld = serializers.SerializerMethodField()
     # A geocoder's precision is not a client error. See CoordinateField.
     lat_draft = coordinate_field_for("lat_draft")
     lon_draft = coordinate_field_for("lon_draft")
@@ -583,6 +586,7 @@ class ListingDraftSerializer(serializers.ModelSerializer):
             "description_draft",
             "price_draft",
             "images_draft",
+            "images_withheld",
             "location_id_draft",
             "location_label_draft",
             "geohash_draft",
@@ -707,6 +711,59 @@ class ListingDraftSerializer(serializers.ModelSerializer):
                     )
             attrs["draft_meta"] = merged
         return attrs
+
+    @extend_schema_field({"type": "array", "items": {"type": "string"}, "nullable": True})
+    def get_images_withheld(self, obj) -> list | None:
+        """Videos, documents and recordings of `images_draft` that readers of the
+        listing get no link to. `null`: not known yet, read the draft again."""
+        return media.withheld_refs(obj.images_draft or [], just_added=self._added_private)
+
+    #: Whether this save added a file the CDN may keep private.
+    _added_private = False
+
+    def save(self, **kwargs):
+        """Store the draft; first the files it adds are checked (``services.media``).
+
+        The account is the one of ``context["request"]``. Server-side code that
+        answers for the refs itself passes ``context={"images_vouched": True}``;
+        no request can set it.
+        """
+        self._check_images({**self.validated_data, **kwargs})
+        return super().save(**kwargs)
+
+    def _check_images(self, values) -> None:
+        refs = list(dict.fromkeys(
+            ref for name in ("images", "images_draft") for ref in (values.get(name) or [])
+        ))
+
+        def new():
+            held = media.held_refs(self.instance)
+            return [ref for ref in refs if ref not in held]
+
+        added = new()
+        self._added_private = bool(media.may_be_private(added))
+        if not added or self.context.get("images_vouched") is True or not media.cdn_configured():
+            return
+        actor = getattr(getattr(self.context.get("request"), "user", None), "pk", None)
+        if actor is None:
+            raise TypeError(
+                "ListingDraftSerializer adds files to a listing: pass the request in its "
+                "context, or context={'images_vouched': True} when the caller answers for them."
+            )
+        answers: dict = {}
+        while missing := [ref for ref in new() if ref not in answers]:
+            # The second question, when the listing changed during the first, covers
+            # every other ref of the request: there is no third.
+            rest = [r for r in refs if r not in answers and r not in missing] if answers else []
+            answers.update(media.answers_for([*missing, *rest], str(actor)))
+            media.refuse_unproven(missing, answers)
+            if self.instance is not None:
+                # What was stored while the CDN was asked is not written over.
+                try:
+                    self.instance.refresh_from_db()
+                except Listing.DoesNotExist:
+                    raise StapelServiceError(404, ERR_404_LISTING_NOT_FOUND) from None
+        media.refuse_unproven(new(), answers)
 
 
 # --- Read -----------------------------------------------------------------

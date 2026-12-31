@@ -29,6 +29,10 @@ ERR_403_LISTING_NOT_OWNER = "error.403.listing_not_owner"
 # whose listing this is, this one is about the account itself, and only the
 # second is fixed by signing up.
 ERR_403_ANONYMOUS_NOT_ALLOWED = "error.403.listing_anonymous_not_allowed"
+# Images, videos and other files of a listing (services/media.py): the acting
+# account did not upload the file, or the CDN gave no complete answer about it.
+ERR_403_IMAGE_NOT_OWNED = "error.403.listing_image_not_owned"
+ERR_503_IMAGE_UNAVAILABLE = "error.503.listing_image_unavailable"
 ERR_409_LISTING_CANNOT_DELETE_ACTIVE = "error.409.listing_cannot_delete_active"
 ERR_400_CATEGORY_REQUIRED = "error.400.category_required"
 ERR_400_PUBLISH_VALIDATION_FAILED = "error.400.publish_validation_failed"
@@ -87,6 +91,12 @@ STAPEL_LISTINGS_ERRORS = {
     ERR_404_LISTING_NOT_FOUND: "Listing not found",
     ERR_403_LISTING_NOT_OWNER: "Not your listing",
     ERR_403_ANONYMOUS_NOT_ALLOWED: "A guest account may not publish a listing",
+    ERR_403_IMAGE_NOT_OWNED: (
+        "Upload the file from your own account and add it again"
+    ),
+    ERR_503_IMAGE_UNAVAILABLE: (
+        "The files cannot be checked right now. Nothing was saved, try again"
+    ),
     ERR_409_LISTING_CANNOT_DELETE_ACTIVE: (
         "Cannot delete an active listing. Archive it first."
     ),
@@ -134,6 +144,8 @@ __all__ = [
     "ERR_404_LISTING_NOT_FOUND",
     "ERR_403_LISTING_NOT_OWNER",
     "ERR_403_ANONYMOUS_NOT_ALLOWED",
+    "ERR_403_IMAGE_NOT_OWNED",
+    "ERR_503_IMAGE_UNAVAILABLE",
     "ERR_409_LISTING_CANNOT_DELETE_ACTIVE",
     "ERR_400_CATEGORY_REQUIRED",
     "ERR_400_PUBLISH_VALIDATION_FAILED",

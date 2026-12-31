@@ -160,7 +160,34 @@
             },
             "description": "Forbidden",
             "x-stapel-errors": [
-              "error.403.listing_anonymous_not_allowed"
+              "error.403.listing_anonymous_not_allowed",
+              "error.403.listing_image_not_owned"
+            ]
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StapelError"
+                }
+              }
+            },
+            "description": "Not Found",
+            "x-stapel-errors": [
+              "error.404.listing_not_found"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StapelError"
+                }
+              }
+            },
+            "description": "Service Unavailable",
+            "x-stapel-errors": [
+              "error.503.listing_image_unavailable"
             ]
           }
         }
@@ -301,6 +328,7 @@
             "description": "Forbidden",
             "x-stapel-errors": [
               "error.403.listing_anonymous_not_allowed",
+              "error.403.listing_image_not_owned",
               "error.403.listing_not_owner"
             ]
           },
@@ -316,6 +344,19 @@
             "x-stapel-errors": [
               "error.404.listing_not_found",
               "error.404.not_found"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StapelError"
+                }
+              }
+            },
+            "description": "Service Unavailable",
+            "x-stapel-errors": [
+              "error.503.listing_image_unavailable"
             ]
           }
         }
@@ -388,6 +429,19 @@
               "error.400.listing_draft_meta_too_large"
             ]
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StapelError"
+                }
+              }
+            },
+            "description": "Forbidden",
+            "x-stapel-errors": [
+              "error.403.listing_image_not_owned"
+            ]
+          },
           "404": {
             "content": {
               "application/json": {
@@ -398,7 +452,21 @@
             },
             "description": "Not Found",
             "x-stapel-errors": [
+              "error.404.listing_not_found",
               "error.404.not_found"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StapelError"
+                }
+              }
+            },
+            "description": "Service Unavailable",
+            "x-stapel-errors": [
+              "error.503.listing_image_unavailable"
             ]
           }
         }
@@ -727,6 +795,7 @@
             },
             "description": "Forbidden",
             "x-stapel-errors": [
+              "error.403.listing_image_not_owned",
               "error.403.listing_not_owner"
             ]
           },
@@ -741,6 +810,19 @@
             "description": "Not Found",
             "x-stapel-errors": [
               "error.404.listing_not_found"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StapelError"
+                }
+              }
+            },
+            "description": "Service Unavailable",
+            "x-stapel-errors": [
+              "error.503.listing_image_unavailable"
             ]
           }
         }
@@ -952,6 +1034,7 @@
             "description": "Forbidden",
             "x-stapel-errors": [
               "error.403.listing_anonymous_not_allowed",
+              "error.403.listing_image_not_owned",
               "error.403.listing_not_owner"
             ]
           },
@@ -966,6 +1049,19 @@
             "description": "Not Found",
             "x-stapel-errors": [
               "error.404.listing_not_found"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StapelError"
+                }
+              }
+            },
+            "description": "Service Unavailable",
+            "x-stapel-errors": [
+              "error.503.listing_image_unavailable"
             ]
           }
         }
@@ -3165,6 +3261,14 @@
               "type": "string"
             }
           },
+          "images_withheld": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "readOnly": true
+          },
           "location_id_draft": {
             "type": "string",
             "maxLength": 64
@@ -3244,6 +3348,7 @@
           "created_at",
           "geohash_draft",
           "id",
+          "images_withheld",
           "moderation_status",
           "status",
           "updated_at"
@@ -3972,6 +4077,14 @@
             "items": {
               "type": "string"
             }
+          },
+          "images_withheld": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "readOnly": true
           },
           "location_id_draft": {
             "type": "string",

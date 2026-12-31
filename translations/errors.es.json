@@ -11,9 +11,11 @@
   "error.400.listing_zero_price_not_allowed": "No se permite un precio de 0 en esta categoría. Deja el precio vacío para indicar «precio no indicado».",
   "error.400.publish_validation_failed": "La validación del anuncio ha fallado",
   "error.403.listing_anonymous_not_allowed": "Una cuenta de invitado no puede publicar anuncios",
+  "error.403.listing_image_not_owned": "Sube el archivo desde tu propia cuenta y añádelo de nuevo",
   "error.403.listing_not_owner": "Este anuncio no es tuyo",
   "error.404.listing_not_found": "Anuncio no encontrado",
   "error.409.already_favorited": "El anuncio ya está en favoritos",
   "error.409.invalid_listing_transition": "El anuncio no puede pasar de su estado actual al estado elegido",
-  "error.409.listing_cannot_delete_active": "No se puede eliminar un anuncio activo. Archívalo primero."
+  "error.409.listing_cannot_delete_active": "No se puede eliminar un anuncio activo. Archívalo primero.",
+  "error.503.listing_image_unavailable": "Ahora no se pueden comprobar los archivos. No se ha guardado nada, inténtalo de nuevo"
 }

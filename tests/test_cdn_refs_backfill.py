@@ -1,6 +1,6 @@
 """The pass that re-asserts listing claims: since 0.31.0 stapel-core's
 ``cdn_claims_sync`` (``listings_backfill_cdn_refs`` is its deprecated alias
-until 0.32.0).
+until 0.33.0).
 
 Every event carries ``old_hashes=[]``: the pass only ever ADDS claims
 (``apply_ref_sync``'s ``to_remove = old - new`` is empty by construction), so

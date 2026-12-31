@@ -935,7 +935,7 @@ def _states(produced):
     OPERATIONS,
     ids=[f"{m} {p} {c}" for m, p, c, _ in OPERATIONS],
 )
-def test_the_wire_matches_the_declared_response(method, path, code, body_schema, request):
+def test_the_wire_matches_the_declared_response(method, path, code, body_schema, request, without_cdn):
     if (method, path) in UNDRIVABLE:
         pytest.skip(f"excluded by name: {UNDRIVABLE[(method, path)]}")
 

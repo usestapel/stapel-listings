@@ -66,6 +66,10 @@ listings_settings = AppSettings(
         # waiting for a moderation.completed event — for minimal deployments
         # with no stapel-moderation module installed.
         "AUTO_APPROVE_ON_PUBLISH": False,
+        # Comm Function that describes media refs (stapel-cdn). It answers
+        # ``images_withheld`` of a draft. ``""``: this deployment has no CDN, which
+        # over a bus nothing else can tell (services/media.py).
+        "MEDIA_FUNCTION": "cdn.describe_many",
         # Require at least one image reference to publish.
         "REQUIRE_IMAGE_ON_PUBLISH": True,
         # How long one viewer's opens of one listing collapse into a single

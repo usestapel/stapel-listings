@@ -11,9 +11,11 @@
   "error.400.listing_zero_price_not_allowed": "Цена 0 в этой категории недопустима. Оставьте поле цены пустым — это означает «цена не указана».",
   "error.400.publish_validation_failed": "Объявление не прошло проверку",
   "error.403.listing_anonymous_not_allowed": "Гостевая учётная запись не может публиковать объявления",
+  "error.403.listing_image_not_owned": "Загрузите файл из своего аккаунта и добавьте его снова",
   "error.403.listing_not_owner": "Это не ваше объявление",
   "error.404.listing_not_found": "Объявление не найдено",
   "error.409.already_favorited": "Объявление уже в избранном",
   "error.409.invalid_listing_transition": "Из текущего статуса объявление нельзя перевести в выбранный",
-  "error.409.listing_cannot_delete_active": "Активное объявление нельзя удалить. Сначала перенесите его в архив."
+  "error.409.listing_cannot_delete_active": "Активное объявление нельзя удалить. Сначала перенесите его в архив.",
+  "error.503.listing_image_unavailable": "Сейчас не удаётся проверить файлы. Ничего не сохранено, попробуйте ещё раз"
 }

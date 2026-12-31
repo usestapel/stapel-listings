@@ -221,6 +221,7 @@ of the same name -> environment variable -> default. Read lazily at call time.
 | `PRICE_BASE_CONVERTER` | `stapel_listings.services.pricing.currencies_converter` | Dotted path `(amount, currency, base) -> Decimal` (REPLACE — single strategy). Default asks `currencies.convert`; `identity_converter` remains for a single-currency board. |
 | `MODERATION_GATE` | `"pre"` | Which side of moderation a FIRST publication lands on: `pre` waits in `pending` for a verdict; `post` publishes immediately with `moderation_status` still `pending` — review happens live, a rejecting verdict takes it down (`published` → `blocked`). Invalid values are `stapel_listings.E001`; must agree with the host's `STAPEL_MODERATION` gate for this target (`stapel_classified.E004`). |
 | `AUTO_APPROVE_ON_PUBLISH` | `False` | Approve+publish immediately instead of waiting for `moderation.completed` (deployments with no moderation module). |
+| `MEDIA_FUNCTION` | `"cdn.describe_many"` | Comm Function asked for `images_withheld`. `""`: this deployment has no CDN (see *Media claims*). |
 | `REQUIRE_IMAGE_ON_PUBLISH` | `True` | Whether ≥1 image is required to publish. |
 | `MODERATION_TARGET_TYPE` | `"listing"` | The `target_type` this module answers to in target-generic `moderation.completed` verdicts (match the host's `STAPEL_MODERATION["TARGET_TYPES"]` key). |
 | `LISTING_URL_TEMPLATE` | `""` | Public URL template formatted with `listing_id`, returned by `listings.moderation_content`. Empty = unknown; this module serves no site of its own and will not guess one. |
@@ -255,7 +256,7 @@ attributes; subclass and remount the router to swap any of them.
 | `retrieve` / detail | `detail_serializer_class` | `ListingDetailSerializer` |
 | `list` | `card_serializer_class` | `ListingCardSerializer` |
 | `my/listings` | `my_card_serializer_class` | `MyListingCardSerializer` |
-| `create` / `update` / `save-draft` | `draft_serializer_class` | `ListingDraftSerializer` |
+| `create` / `update` / `save-draft` / `draft` | `draft_serializer_class` | `ListingDraftSerializer` |
 
 ### comm surface
 
@@ -279,6 +280,8 @@ attributes; subclass and remount the router to swap any of them.
 | Call (depends on) | `categories.features` | `{category_id}` | provided by stapel-categories |
 | Call (depends on) | `categories.children` | `{parent_id}` -> `{children:[{id, children_count, …}]}` | provided by stapel-categories; read only by `listings.rename_feature_keys`, graceful when unanswered (the rename then covers one category and says so) |
 | Call (depends on) | `geo.geohash_encode` | `{lat, lon}` -> `{geohash}` | provided by stapel-geo; graceful when unanswered (`compute_geohash_draft()` above) — no `stapel-geo` dependency in `pyproject.toml` |
+| Call (depends on) | `cdn.ownership` | `{refs, owner_id}` -> `{items:[{ref, exists, owned, shared}]}` | provided by stapel-cdn >= 0.31.0; asked before a request's new refs are stored (*Media claims*) |
+| Call (depends on) | `cdn.describe_many` (`MEDIA_FUNCTION`) | `{refs, consumer}` -> `{items:{ref:{meta_reason}}}` | provided by stapel-cdn; `images_withheld` of a draft, `null` when unanswered |
 | Bus publish (depends on) | `stapel.cdn.ref-sync` topic | `cdn.ref.sync` event: `{service: "listings", entity_type: "listing", entity_id, old_hashes, new_hashes}` — the `<type>/<hash>` refs `images`/`images_draft` store verbatim | published by stapel-core's claims registry, not by this module (since 0.31.0): `images` / `images_draft` are `CdnRefListField`s, so every write of a listing — any `save()`, a queryset or cascade delete (the owner's too), `bulk_create` — claims the union on commit; see "Media claims" below |
 
 ### Stock and resolver extras (`services/stock.py`)
@@ -324,12 +327,33 @@ without a CDN module the claim is a no-op. Never write `images`,
 `images_draft` or `deleted_at` with `QuerySet.update()` (core raises
 `UntrackedCdnRefWrite`); use `stapel_core.django.cdn.claims.update`.
 Reconcile: `manage.py cdn_claims_sync --model listings.Listing`
-(`listings_backfill_cdn_refs` is a deprecated alias until 0.32.0).
+(`listings_backfill_cdn_refs` is a deprecated alias until 0.33.0).
 
 **Upgrading to 0.31.0**: pause the CDN sweep → deploy and migrate (`0012`,
 two `AlterField`s, no DDL on PostgreSQL) → `cdn_claims_sync` → run it again,
 it must report `added: 0` → restore the sweep. Proven against the real sweep
 in `tests/test_cdn_claims.py` (`cdn_claim_proof = "require"`).
+
+**Whose files** (0.32.0, `services/media.py`). A request adds a ref to a listing only
+when `cdn.ownership` says that its account uploaded the file, or that the file is shared:
+
+| Write | Asked for |
+|---|---|
+| `POST listings/`, `PUT` / `PATCH listings/<id>/`, `POST listings/<id>/save-draft/` | the account of the request |
+| the listing form of the admin | the staff account |
+| `ListingDraftSerializer` in the host's code | the account of `context["request"]`; nobody with `context={"images_vouched": True}` |
+| an endpoint of the host that takes refs (import, copy), a draft serializer of its own | whom it names: `check_refs(refs, actor=..., stored=held_refs(listing))` |
+| publish, restore, `Listing.save()`, management commands | nobody: the refs are held already, or the caller answers for them |
+
+Not theirs or unknown: 403 `listing_image_not_owned`. No complete answer: 503
+`listing_image_unavailable`. Nothing is stored in either case. Refs in `images` or
+`images_draft` pass without a question. A deployment counts as one with a CDN when a
+`cdn.*` Function is registered or routed; over a bus always, unless `MEDIA_FUNCTION` is `""`
+(checks `W002`, `W003`).
+
+`images_withheld` of a draft names the videos, documents and recordings readers get no link
+to; `null` is "not known yet". Only a draft that holds one costs a call
+(`cdn.describe_many`). The list, the cards and the detail never call the CDN.
 
 ### Admin categories — `@access` declarations (admin-suite AS-5)
 

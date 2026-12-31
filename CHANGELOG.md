@@ -1,5 +1,80 @@
 # Changelog
 
+## [0.32.0] - Unreleased
+
+**An account puts its own files into a listing.** Images, videos, documents and
+recordings alike, in a draft too. Public reads are as in 0.31.0. No migration. A minor,
+because a client has to handle two new answers and hosts pinned `<0.32` move the ceiling.
+
+### Upgrade
+
+1. **With a stapel-cdn, listings has to reach its `cdn.ownership`** (stapel-cdn 0.31.0 or
+   later; tested with 0.36.2, 0.37.2 and 0.38.0). In one process it is there. Over http,
+   listings called no `cdn.*` Function before, so add a route: `"cdn."` in
+   `STAPEL_COMM["FUNCTION_ROUTES"]`. While the CDN does not answer, adding a file is refused
+   with 503. `manage.py check` says when `cdn.ownership` is missing (`stapel_listings.W002`)
+   and when a deployment with http routes has none to a CDN (`W003`): it counts as one without
+   a CDN then, and the files are not checked. The check sees neither the version of a CDN
+   behind a route nor anything over a bus.
+   - **A host without a stapel-cdn changes nothing.** With http routes to other services it
+     sets `STAPEL_LISTINGS["MEDIA_FUNCTION"] = ""`, which silences `W003`.
+   - **Over a bus (`nats`) or a custom transport** listings cannot see whether there is a
+     stapel-cdn and takes it that there is one. Such a host without one sets
+     `MEDIA_FUNCTION = ""`.
+2. **A client has to handle two answers** to `POST listings/`, `PUT` and `PATCH
+   listings/<id>/` and `POST listings/<id>/save-draft/` with files the listing does not hold yet:
+   - `403 error.403.listing_image_not_owned`: the file has to be uploaded by the account that
+     makes the request. Upload it again from that account and send the ref of the answer.
+     After an account merge the files of the merged account are accepted once stapel-cdn has
+     handled `user.merged`. With `DEDUP_SCOPE = "global"` in stapel-cdn before 0.37 (the
+     default is `"owner"`) equal files have one uploader, the first one: set `"owner"` first.
+   - `503 error.503.listing_image_unavailable`: the CDN does not answer. Nothing was stored;
+     repeat the request. A repeated `POST listings/` after a 503 makes one listing.
+3. **Server-side code** that saves through `ListingDraftSerializer` passes
+   `context={"request": request}`, and is asked about for that account; or
+   `context={"images_vouched": True}` where it answers for the refs itself, an import for
+   example. With neither, adding files raises `TypeError`. A view of the host that builds the
+   serializer without its context adds it. A draft serializer that does not derive from
+   `ListingDraftSerializer`, and an endpoint of the host that takes refs from a request, call
+   `services.media.check_refs(refs, actor=..., stored=...)`. Rows written through the model
+   are not asked about: there the host answers for the refs.
+4. **The admin**: a file a staff member adds in the listing form has to be that account's own
+   upload. What the listing holds can be kept and removed.
+5. Clients generated from the schema: a draft has `images_withheld` (below).
+6. With stapel-cdn 0.38: raise listings first, then the CDN by its own Upgrade.
+
+### Added
+
+- `images_withheld` in the draft (`GET listings/<id>/draft/` and the answers of the writes
+  above): the videos, documents and recordings of `images_draft` that readers of the listing get
+  no link to, for example a video that stapel-cdn 0.38 keeps private under
+  `VIDEO_PUBLISH_UNPROVEN = "withhold"`. They are stored all the same. `[]` when there is none,
+  `null` when it is not known yet: the CDN is silent, or a video was just added and its claim is
+  still on its way (over a bus, or with `ATOMIC_REQUESTS`); read the draft again then.
+- `services.media.check_refs`, the serializer context `images_vouched`, the setting
+  `MEDIA_FUNCTION`, the checks `W002` and `W003`.
+
+### Changed
+
+- An edit asks only about refs that neither `images` nor `images_draft` holds. Keeping,
+  reordering and dropping the others works also while the CDN is silent, as do publishing and
+  restoring. A ref that both sides dropped is a new one when it comes back.
+- An edit that asked the CDN reads the row again before it writes, so what was stored meanwhile
+  is not written over; when a held file was dropped meanwhile, it asks at most once more.
+- A file without an uploader may be added when the CDN says that it is shared (`shared` in
+  `cdn.ownership`, stapel-cdn 0.37).
+- `listings_backfill_cdn_refs`: its removal was announced for 0.32.0 and is put off to 0.33.0.
+
+### Known limits
+
+- Listings sends refs, no links; whoever shows them asks the CDN. A private document or
+  recording therefore has no link for readers with stapel-cdn 0.37 or later.
+- The cards of `my/listings` do not say `images_withheld`; the draft does.
+- The claims of a listing are those of 0.31.0 and name no uploader. stapel-cdn from 0.37
+  keeps an uploaded file whose last claim was a listing's and does not delete it by age.
+- A repeated `POST listings/` after an answer that got lost makes a second listing, as before.
+- Refs inside `draft_meta` or a text are not looked at.
+
 ## [0.31.0] — 2026-12-16
 
 Listing photos are claimed by construction. **Breaking for deployments**
