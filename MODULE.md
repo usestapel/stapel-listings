@@ -364,7 +364,8 @@ or `"cdn.ownership"` to `STAPEL_COMM["FUNCTION_ROUTES"]`; `W003` names the route
 `images_withheld` of a draft names the videos, documents and recordings readers get no link
 to, but not a file the CDN does not have; `null` is "not known yet". With
 `STAPEL_CDN["PRIVATE_URL_AUDIENCE"] = "any"` readers do get the links of private files. The CDN
-logs `URLs withheld from 'listings'` for such a call, which is expected. Only a draft that holds one costs a call
+logs `URLs withheld from 'listings'` for a call with a withheld file, which is expected.
+Only a draft that holds one costs a call
 (`cdn.describe_many`). It is the CDN's answer at the time of the read and can change without
 a write to the listing, for example when another listing with the same video is deleted while
 the CDN withholds videos (`VIDEO_PUBLISH_UNPROVEN = "withhold"`).

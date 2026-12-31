@@ -10,8 +10,9 @@ because a client has to handle two new answers and hosts pinned `<0.32` move the
 
 1. **With a stapel-cdn, listings has to reach its `cdn.ownership`** (stapel-cdn 0.31.0 or
    later; tested with 0.36.2, 0.37.2 and 0.38.0). In one process it is there. Over http
-   add a route: `"cdn."` in `STAPEL_COMM["FUNCTION_ROUTES"]`. Until now no request to listings
-   called a `cdn.*` Function; only the command `cdn_claims_sync` calls `cdn.refs_sync`. While the CDN does not answer, adding a file is refused
+   add a route: `"cdn."` in `STAPEL_COMM["FUNCTION_ROUTES"]`. Before, the only `cdn.*` Function
+   called for listings was `cdn.refs_sync`, for the claims (`cdn_claims_sync`, or a write when an
+   in-process bus has no consumer). While the CDN does not answer, adding a file is refused
    with 503. `manage.py check` says when `cdn.ownership` is missing (`stapel_listings.W002`)
    and when a deployment with http routes counts as one without a CDN (`W003`): its files are
    not checked then. The check sees neither the version of a CDN
@@ -37,7 +38,8 @@ because a client has to handle two new answers and hosts pinned `<0.32` move the
 3. **Server-side code** that saves through `ListingDraftSerializer` passes
    `context={"request": request}`, and is asked about for that account; or
    `context={"images_vouched": True}` where it answers for the refs itself, an import for
-   example. With neither, adding files raises `TypeError` where there is a CDN. The same holds for `many=True` and
+   example. With neither, adding files raises `TypeError` where there is a CDN. The same holds
+   for `many=True` and
    for direct calls of its `create()` and `update()`. A list that creates listings asks about
    the files of all rows before the first one is stored; a subclass with a `Meta` of its own
    inherits `ListingDraftSerializer.Meta` for that, or else is asked row by row, and
