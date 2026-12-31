@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.32.1] - 2026-12-31
+
+The first release of 0.32 on PyPI: the publication of 0.32.0 stopped in its own test job, which
+had no libvips. The code is that of 0.32.0; the `test` extra now brings libvips with it.
+
 ## [0.32.0] - 2026-12-31
 
 **An account puts its own files into a listing.** Images, videos, documents and
