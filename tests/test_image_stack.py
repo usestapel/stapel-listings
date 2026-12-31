@@ -13,8 +13,6 @@ import zlib
 
 import pytest
 
-from .image_stack import needs_image_stack
-
 
 def _png(width: int, height: int) -> bytes:
     """A real, decodable RGB PNG generated here (no fixture file)."""
@@ -30,7 +28,7 @@ def _png(width: int, height: int) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
-@needs_image_stack
+@pytest.mark.needs_image_stack
 def test_the_image_stack_is_installed():
     try:
         import pyvips

@@ -27,8 +27,6 @@ from rest_framework.test import APIClient
 from stapel_listings.models import Listing
 from stapel_listings.services import publish as publish_service
 
-from .image_stack import needs_image_stack
-
 pytestmark = pytest.mark.django_db
 
 
@@ -89,7 +87,7 @@ def test_the_claim_key_is_frozen():
     assert claim_refs(listing) == frozenset()
 
 
-@needs_image_stack
+@pytest.mark.needs_image_stack
 def test_listing_photos_survive_the_sweep(user, client, stub_categories):
     from stapel_cdn.testing import sweep_survival
 
@@ -123,7 +121,7 @@ def test_listing_photos_survive_the_sweep(user, client, stub_categories):
         media.assert_reaped(kept)
 
 
-@needs_image_stack
+@pytest.mark.needs_image_stack
 def test_a_write_rolled_back_inside_an_outer_transaction_releases_nothing(
     user, client, stub_categories, monkeypatch
 ):
@@ -164,7 +162,7 @@ def test_a_write_rolled_back_inside_an_outer_transaction_releases_nothing(
         media.assert_survives(ref)
 
 
-@needs_image_stack
+@pytest.mark.needs_image_stack
 def test_deleting_the_owner_releases_the_photos(user, client, stub_categories):
     """Red on 0.30.3: the user cascade bypassed `hard_delete()`, so the photos
     of every listing it took stayed claimed by rows that no longer exist."""
@@ -180,7 +178,7 @@ def test_deleting_the_owner_releases_the_photos(user, client, stub_categories):
         media.assert_reaped(ref)
 
 
-@needs_image_stack
+@pytest.mark.needs_image_stack
 def test_gdpr_erasure_releases_the_photos(user, client, stub_categories):
     from stapel_cdn.testing import sweep_survival
 
@@ -194,7 +192,7 @@ def test_gdpr_erasure_releases_the_photos(user, client, stub_categories):
         media.assert_reaped(ref)
 
 
-@needs_image_stack
+@pytest.mark.needs_image_stack
 def test_cdn_claims_sync_restores_a_lost_claim_and_is_idempotent(user, client, stub_categories, monkeypatch):
     """The upgrade procedure: a listing whose claim never reached the CDN is
     re-asserted by `cdn_claims_sync`; a second run reports `added: 0`."""

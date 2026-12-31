@@ -11,6 +11,8 @@ def pytest_configure(config):
 
     from stapel_core.testing import BASE_REST_FRAMEWORK
 
+    config.addinivalue_line("markers", "needs_image_stack: loads libvips (tests/image_stack.py)")
+
     if not settings.configured:
         settings.configure(
             SECRET_KEY="test-secret-key-not-for-production",
@@ -292,3 +294,9 @@ def draft_listing(db, user, stub_categories):
             "condition": {"type": "select", "value": ["used"]},
         },
     )
+
+
+def pytest_collection_modifyitems(config, items):
+    from stapel_listings.tests.image_stack import deselect_without_libvips
+
+    deselect_without_libvips(config, items)
