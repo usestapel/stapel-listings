@@ -658,6 +658,9 @@ class ListingDraftSerializer(serializers.ModelSerializer):
 
     #: What :meth:`_decide` completes from the stored row.
     _DECIDED = ("countable", "stock_quantity", "draft_meta")
+    #: What is read again after the CDN was asked. Not the whole row: values a host
+    #: set on ``serializer.instance`` before ``save()`` are to be stored.
+    _READ_AGAIN = ("images", "images_draft", *_DECIDED)
     _sent = _decided = None
 
     def validate(self, attrs):
@@ -790,7 +793,7 @@ class ListingDraftSerializer(serializers.ModelSerializer):
 
     def _check_images(self, row, *writes) -> bool:
         """Refuse files of ``writes`` that may not be added to ``row`` (``None``: new
-        listings). Whether ``row`` was read again, which happens after a question."""
+        listings). Whether ``_READ_AGAIN`` was read again, which happens after a question."""
         refs = list(dict.fromkeys(
             ref for values in writes
             for name in ("images", "images_draft") for ref in (values.get(name) or [])
@@ -819,9 +822,8 @@ class ListingDraftSerializer(serializers.ModelSerializer):
             answers.update(media.answers_for([*missing, *rest], str(actor)))
             media.refuse_unproven(missing, answers)
             if row is not None:
-                # What was stored while the CDN was asked is not written over.
                 try:
-                    row.refresh_from_db()
+                    row.refresh_from_db(fields=self._READ_AGAIN)
                 except Listing.DoesNotExist:
                     raise StapelServiceError(404, ERR_404_LISTING_NOT_FOUND) from None
                 read_again = True

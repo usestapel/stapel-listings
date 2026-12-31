@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.32.0] - Unreleased
+## [0.32.0] - 2026-12-31
 
 **An account puts its own files into a listing.** Images, videos, documents and
 recordings alike, in a draft too. Public reads are as in 0.31.0. No migration. A minor,
@@ -9,13 +9,17 @@ because a client has to handle two new answers and hosts pinned `<0.32` move the
 ### Upgrade
 
 1. **With a stapel-cdn, listings has to reach its `cdn.ownership`** (stapel-cdn 0.31.0 or
-   later; tested with 0.36.2, 0.37.2 and 0.38.0). In one process it is there. Over http,
-   listings called no `cdn.*` Function before, so add a route: `"cdn."` in
-   `STAPEL_COMM["FUNCTION_ROUTES"]`. While the CDN does not answer, adding a file is refused
+   later; tested with 0.36.2, 0.37.2 and 0.38.0). In one process it is there. Over http
+   add a route: `"cdn."` in `STAPEL_COMM["FUNCTION_ROUTES"]`. Until now no request to listings
+   called a `cdn.*` Function; only the command `cdn_claims_sync` calls `cdn.refs_sync`. While the CDN does not answer, adding a file is refused
    with 503. `manage.py check` says when `cdn.ownership` is missing (`stapel_listings.W002`)
-   and when a deployment with http routes has none to a CDN (`W003`): it counts as one without
-   a CDN then, and the files are not checked. The check sees neither the version of a CDN
+   and when a deployment with http routes counts as one without a CDN (`W003`): its files are
+   not checked then. The check sees neither the version of a CDN
    behind a route nor anything over a bus.
+   - **A host that routes other `cdn.*` Functions, for example only `cdn.refs_sync`, is not
+     checked** until it adds the route `"cdn."` or `"cdn.ownership"`; `W003` names the routes it
+     has. A route to `cdn.describe_many` or `cdn.describe` does count as a CDN: without one to
+     `cdn.ownership` adding a file is 503 (`W002`).
    - **A host without a stapel-cdn changes nothing.** With http routes to other services it
      sets `STAPEL_LISTINGS["MEDIA_FUNCTION"] = ""`, which silences `W003`.
    - **Over a bus (`nats`) or a custom transport** listings cannot see whether there is a
@@ -33,7 +37,7 @@ because a client has to handle two new answers and hosts pinned `<0.32` move the
 3. **Server-side code** that saves through `ListingDraftSerializer` passes
    `context={"request": request}`, and is asked about for that account; or
    `context={"images_vouched": True}` where it answers for the refs itself, an import for
-   example. With neither, adding files raises `TypeError`. The same holds for `many=True` and
+   example. With neither, adding files raises `TypeError` where there is a CDN. The same holds for `many=True` and
    for direct calls of its `create()` and `update()`. A list that creates listings asks about
    the files of all rows before the first one is stored; a subclass with a `Meta` of its own
    inherits `ListingDraftSerializer.Meta` for that, or else is asked row by row, and
@@ -46,7 +50,9 @@ because a client has to handle two new answers and hosts pinned `<0.32` move the
    upload. What the listing holds can be kept and removed. `images` and `images_draft`, when
    changed there, have to be a list of strings.
 5. Clients generated from the schema: a draft has `images_withheld` (below).
-6. With stapel-cdn 0.38: raise listings first, then the CDN by its own Upgrade.
+6. With stapel-cdn 0.38: raise listings first, then the CDN by its own Upgrade. Its log line
+   `URLs withheld from 'listings'` is expected: each answer with a draft that holds a withheld
+   file writes one, and it does not mean that listings was not raised.
 
 ### Added
 
@@ -55,7 +61,8 @@ because a client has to handle two new answers and hosts pinned `<0.32` move the
   no link to, for example a video that stapel-cdn 0.38 keeps private under
   `VIDEO_PUBLISH_UNPROVEN = "withhold"`. They are stored all the same. `[]` when there is none,
   `null` when it is not known yet: the CDN is silent, or a video was just added and its claim is
-  still on its way (over a bus, or with `ATOMIC_REQUESTS`); read the draft again then.
+  still on its way (over a bus, or with `ATOMIC_REQUESTS`); read the draft again then. A file
+  the CDN does not have is not named, though readers get no link to it either.
 - `services.media.check_refs`, the serializer context `images_vouched`, the setting
   `MEDIA_FUNCTION`, the checks `W002` and `W003`.
 
@@ -64,10 +71,15 @@ because a client has to handle two new answers and hosts pinned `<0.32` move the
 - An edit asks only about refs that neither `images` nor `images_draft` holds. Keeping,
   reordering and dropping the others works also while the CDN is silent, as do publishing and
   restoring. A ref that both sides dropped is a new one when it comes back.
-- An edit through the serializer that asked the CDN reads the row again after the answer. Fields
-  the edit does not send keep what was stored meanwhile, `draft_meta` is merged into the value
-  stored now, and `countable` / `stock_quantity` are decided by the row as it is now: 400 when
-  they do not fit it. When a held file was dropped meanwhile, it asks at most once more.
+- An edit through the serializer that asked the CDN reads `images`, `images_draft`,
+  `draft_meta`, `countable` and `stock_quantity` again after the answer; what the edit does not
+  send of them stays as stored meanwhile. `save()`, which all endpoints use, merges `draft_meta`
+  into the value stored now and decides `countable` / `stock_quantity` by it: 400 when they do
+  not fit. Not so where a subclass' `validate()` changes one of these three after `super()`, or
+  where validated data goes to `update()` directly: what validation completed from the older row
+  is stored then. When a held file was dropped meanwhile, it asks at most once more.
+- What a host sets on `serializer.instance` before `save()` is stored as before, except in those
+  five fields when the edit asked the CDN: pass them to `save(field=value)`.
 - A file without an uploader may be added when the CDN says that it is shared (`shared` in
   `cdn.ownership`, stapel-cdn 0.37).
 - `listings_backfill_cdn_refs`: its removal was announced for 0.32.0 and is put off to 0.33.0.
@@ -75,13 +87,15 @@ because a client has to handle two new answers and hosts pinned `<0.32` move the
 ### Known limits
 
 - Listings sends refs, no links; whoever shows them asks the CDN. A private document or
-  recording therefore has no link for readers with stapel-cdn 0.37 or later.
+  recording therefore has no link for readers with stapel-cdn 0.37 or later. The exception is a
+  host whose `STAPEL_CDN["PRIVATE_URL_AUDIENCE"]` is `"any"`.
 - The cards of `my/listings` do not say `images_withheld`; the draft does.
 - The claims of a listing are those of 0.31.0 and name no uploader. stapel-cdn from 0.37
   keeps an uploaded file whose last claim was a listing's and does not delete it by age.
 - A repeated `POST listings/` after an answer that got lost makes a second listing, as before.
-- The admin form does not read the row again: it writes the whole form, as in 0.31.0, also over
-  what was stored while the CDN was asked. An edit that adds no file does not either.
+- As in 0.31.0 an edit writes the whole row. Apart from the five fields above, what another
+  request stores while the CDN is asked is written over, a changed status or a deletion too.
+  The admin form and an edit that adds no file read nothing again.
 - Refs inside `draft_meta` or a text are not looked at.
 
 ## [0.31.0] — 2026-12-16

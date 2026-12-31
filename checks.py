@@ -109,8 +109,13 @@ def check_image_ownership(app_configs, **kwargs):
     )
     if not split or not listings_settings.MEDIA_FUNCTION:
         return []
+    others = sorted(r for r in comm_setting("FUNCTION_ROUTES", {}) or {} if r.startswith("cdn."))
+    routed = (
+        f"The routes to a stapel-cdn ({', '.join(others)}) do not cover {OWNERSHIP_FUNCTION}"
+        if others else "No route leads to a stapel-cdn"
+    )
     return [checks.Warning(
-        "No route leads to a stapel-cdn, so this deployment counts as one without it: "
+        f"{routed}, so this deployment counts as one without it: "
         "the files that requests add to a listing are not checked.",
         hint="With a stapel-cdn in another service, add 'cdn.' to "
              "STAPEL_COMM['FUNCTION_ROUTES']. Without one, set "

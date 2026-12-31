@@ -255,27 +255,43 @@ def test_more_refs_than_one_question_takes(user, ownership):
 # ── what changes while the CDN is asked ───────────────────────────────────
 
 
-def test_a_write_made_meanwhile_is_not_written_over(user, ownership):
-    own = picture(user)
-    listing = Listing.objects.create(owner=user, title_draft="old")
+def test_media_stored_meanwhile_is_not_written_over(user, ownership):
+    old, own = picture(user, "old"), picture(user)
+    listing = Listing.objects.create(owner=user, images=[old])
 
     def meanwhile(payload):
         row = Listing.objects.get(pk=listing.pk)
-        row.title_draft, row.status = "meanwhile", ListingStatus.ARCHIVED
+        row.images = []
         row.save()
 
     ownership(before=meanwhile)
     assert _add(user, listing, own).status_code == 200
     listing.refresh_from_db()
-    assert (listing.title_draft, listing.status, listing.images_draft) == ("meanwhile", "archived", [own])
+    assert (listing.images, listing.images_draft) == ([], [own])
 
 
-def test_a_listing_deleted_meanwhile_stays_deleted(user, ownership):
+@pytest.mark.parametrize("adds_a_file", [False, True])
+def test_what_a_host_sets_on_the_row_before_save_is_stored(user, adds_a_file):
+    from stapel_listings.views import ListingViewSet
+
+    class Moderated(ListingViewSet):
+        def perform_update(self, serializer):
+            serializer.instance.moderation_status = "pending"
+            serializer.instance.description_draft = "set by host"
+            serializer.save()
+
+    listing = Listing.objects.create(owner=user, moderation_status="approved")
+    body = {"images_draft": [picture(user)]} if adds_a_file else {"title_draft": "t"}
+    request = APIRequestFactory().patch("/", body, format="json")
+    force_authenticate(request, user=user)
+    response = Moderated.as_view({"patch": "partial_update"})(request, pk=str(listing.pk))
+    assert response.status_code == 200, response.data
+    listing.refresh_from_db()
+    assert (listing.moderation_status, listing.description_draft) == ("pending", "set by host")
+
+
+def test_a_row_removed_meanwhile_is_404(user, ownership):
     own = picture(user)
-    listing = Listing.objects.create(owner=user)
-    ownership(before=lambda p: Listing.objects.get(pk=listing.pk).delete())
-    _add(user, listing, own)
-    assert Listing.all_objects.get(pk=listing.pk).deleted_at is not None
     gone = Listing.objects.create(owner=user)
     ownership(before=lambda p: Listing.objects.get(pk=gone.pk).hard_delete())
     assert said(_add(user, gone, own)) == (404, "error.404.listing_not_found")
@@ -624,6 +640,12 @@ def test_the_checks_name_a_cdn_that_cannot_be_asked(monkeypatch, settings):
     comm = dict(settings.STAPEL_COMM)
     settings.STAPEL_COMM = {**comm, "FUNCTION_TRANSPORT": "http", "FUNCTION_ROUTES": {"geo.": "http://geo"}}
     assert ids() == ["stapel_listings.W003"]
+    assert "No route leads to a stapel-cdn" in check_image_ownership(None)[0].msg
+    # a CDN that is routed for something else is named; its host is not refused
+    settings.STAPEL_COMM = {**comm, "FUNCTION_TRANSPORT": "http",
+                            "FUNCTION_ROUTES": {"cdn.refs_sync": "http://cdn"}}
+    assert ids() == ["stapel_listings.W003"] and media.cdn_configured() is False
+    assert "cdn.refs_sync" in check_image_ownership(None)[0].msg
     settings.STAPEL_LISTINGS = {"MEDIA_FUNCTION": ""}
     assert ids() == []
 

@@ -97,12 +97,21 @@ def _registry():
     one a consumer reads: the contract emission harness mounts core surfaces
     this instance does not, and those codes are in the denominator of every
     coverage report built from the wheel.
+
+    Left out are only the codes of stapel-core that the installed core does not
+    declare in its own ``docs/errors.json``: the artifact is emitted with a newer
+    core than the floor, and an older one can neither return nor translate them.
     """
+    import stapel_core
     import stapel_listings.errors  # noqa: F401  (forces the attributes import)
     from stapel_core.django.api.errors import error_owners
 
     owners = dict(error_owners())
+    core = json.loads((Path(stapel_core.__file__).parent / "docs" / "errors.json").read_text())
+    declared = {entry["code"] for entry in core}
     for entry in json.loads((REPO / "docs" / "errors.json").read_text()):
+        if entry.get("owner") == "stapel_core" and entry["code"] not in declared:
+            continue
         owners.setdefault(entry["code"], entry.get("owner"))
     return owners
 

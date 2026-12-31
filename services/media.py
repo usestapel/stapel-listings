@@ -37,8 +37,9 @@ _MAY_BE_PRIVATE = ("video/", "file/", "audio/")
 def cdn_configured() -> bool:
     """Whether this deployment has a CDN, as far as its settings tell.
 
-    Over ``inprocess`` and ``http``: one of the CDN's Functions is registered
-    here or matched by ``FUNCTION_ROUTES``. A bus or a custom transport does its
+    Over ``inprocess`` and ``http``: one of ``_CDN_FUNCTIONS`` is registered here or
+    matched by ``FUNCTION_ROUTES``. A route to another ``cdn.*`` Function alone does
+    not count; check ``W003`` names it. A bus or a custom transport does its
     own addressing, so there it is ``True`` unless ``MEDIA_FUNCTION`` is ``""``.
     Nothing is called.
     """

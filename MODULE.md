@@ -348,15 +348,23 @@ when `cdn.ownership` says that its account uploaded the file, or that the file i
 Not theirs or unknown: 403 `listing_image_not_owned`. No complete answer: 503
 `listing_image_unavailable`. The write stores nothing in either case; `many=True` asks about
 all rows before it creates the first (`ListingDraftListSerializer`). After the answer an
-update through the serializer reads the row again, merges `draft_meta` into it and decides
-`countable` / `stock_quantity` by it (400 when they do not fit). The admin form does not read
-the row again; it takes only lists of strings. Refs in `images` or
-`images_draft` pass without a question. A deployment counts as one with a CDN when a
-`cdn.*` Function is registered or routed; over a bus always, unless `MEDIA_FUNCTION` is `""`
-(checks `W002`, `W003`).
+update through the serializer reads `images`, `images_draft`, `draft_meta`, `countable` and
+`stock_quantity` again, and only these: other values set on `serializer.instance` before `save()`
+are stored, values of these five go to `save(field=value)`. `save()` then merges `draft_meta` into
+the stored value and decides `countable` / `stock_quantity` by it (400 when they do not fit),
+unless a subclass' `validate()` changed one of the three; validated data given to `update()`
+directly keeps what validation completed from the older row. The admin form reads nothing
+again; it takes only lists of strings. Refs in `images` or
+`images_draft` pass without a question. A deployment counts as one with a CDN when
+`cdn.ownership`, `cdn.describe_many` or `cdn.describe` is registered or routed; over a bus always,
+unless `MEDIA_FUNCTION` is `""` (checks `W002`, `W003`). A host that routes only other `cdn.*`
+Functions, for example `cdn.refs_sync`, is therefore **not checked**: it adds the route `"cdn."`
+or `"cdn.ownership"` to `STAPEL_COMM["FUNCTION_ROUTES"]`; `W003` names the routes it has.
 
 `images_withheld` of a draft names the videos, documents and recordings readers get no link
-to; `null` is "not known yet". Only a draft that holds one costs a call
+to, but not a file the CDN does not have; `null` is "not known yet". With
+`STAPEL_CDN["PRIVATE_URL_AUDIENCE"] = "any"` readers do get the links of private files. The CDN
+logs `URLs withheld from 'listings'` for such a call, which is expected. Only a draft that holds one costs a call
 (`cdn.describe_many`). It is the CDN's answer at the time of the read and can change without
 a write to the listing, for example when another listing with the same video is deleted while
 the CDN withholds videos (`VIDEO_PUBLISH_UNPROVEN = "withhold"`).
