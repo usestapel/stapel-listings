@@ -360,7 +360,8 @@ def test_a_value_a_subclass_decided_stays(user, ownership):
 
     listing = Listing.objects.create(owner=user)
     _meanwhile(ownership, user, listing, stock_quantity=4)
-    serializer = Service(listing, data={"images_draft": [picture(user)]}, partial=True, context=_as(user))
+    data = {"images_draft": [picture(user)], "stock_quantity": 2}
+    serializer = Service(listing, data=data, partial=True, context=_as(user))
     serializer.is_valid(raise_exception=True)
     serializer.save()
     listing.refresh_from_db()
@@ -472,6 +473,23 @@ def test_one_write_asks_once(user, ownership):
     serializer.instance = None
     serializer.save(owner=user)
     assert len(calls) == 4
+    serializer.create({"owner": user, "images_draft": [own]})
+    assert len(calls) == 5
+
+
+def test_a_ref_a_subclass_adds_in_update_is_asked_about_alone(user, ownership):
+    held, own, more = picture(user, "held"), picture(user, "own"), picture(user, "more")
+
+    class Watermarked(ListingDraftSerializer):
+        def update(self, instance, validated_data):
+            refs = [*validated_data["images_draft"], more]
+            return super().update(instance, {**validated_data, "images_draft": refs})
+
+    listing, calls = Listing.objects.create(owner=user, images_draft=[held]), ownership()
+    serializer = Watermarked(listing, data={"images_draft": [held, own]}, partial=True, context=_as(user))
+    serializer.is_valid(raise_exception=True)
+    assert serializer.save().images_draft == [held, own, more]
+    assert [c["refs"] for c in calls] == [[own], [more]]
 
 
 # ── who vouches ───────────────────────────────────────────────────────────
@@ -572,8 +590,9 @@ def test_the_admin_takes_a_list_of_strings(user, other_user, value):
         assert list(form.errors) == [name] and "file refs" in str(form.errors)
     # what an old row holds does not stop an edit of something else
     listing = Listing.objects.create(owner=user, title="t", title_draft="t", images_draft=[1])
-    form = _admin_form(staff, listing, title="new")
-    assert form.is_valid(), form.errors
+    for change in ({"title": "new"}, {"images_draft": ""}):
+        form = _admin_form(staff, listing, **change)
+        assert form.is_valid(), form.errors
 
 
 # ── without a CDN ─────────────────────────────────────────────────────────
