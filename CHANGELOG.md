@@ -48,11 +48,21 @@ because a client has to handle two new answers and hosts pinned `<0.32` move the
    `ListingDraftSerializer`, and an endpoint of the host that takes refs from a request, call
    `services.media.check_refs(refs, actor=..., stored=...)`. Rows written through the model
    are not asked about: there the host answers for the refs.
-4. **The admin**: a file a staff member adds in the listing form has to be that account's own
+4. **Host code that sets fields on `serializer.instance` before `save()`**: pass them to
+   `save(field=value)` instead. Set on the instance they are stored as before, except when the
+   edit adds a file, so that the CDN was asked, and
+   - the value was set before the serializer was made (in `get_object()`, for example), on a
+     deferred field, on a row assigned to `serializer.instance` later, or on another row given to
+     `update()`, for example under `many=True` (there, put it into the data): it is lost;
+   - the value is the one the row had already, and somebody else stored another one meanwhile:
+     the other one stays;
+   - it is an `F()` expression on `stock_quantity`: `TypeError`, nothing is stored. Write it with
+     a query of its own.
+5. **The admin**: a file a staff member adds in the listing form has to be that account's own
    upload. What the listing holds can be kept and removed. `images` and `images_draft`, when
    changed there, have to be a list of strings.
-5. Clients generated from the schema: a draft has `images_withheld` (below).
-6. With stapel-cdn 0.38: raise listings first, then the CDN by its own Upgrade. Its log line
+6. Clients generated from the schema: a draft has `images_withheld` (below).
+7. With stapel-cdn 0.38: raise listings first, then the CDN by its own Upgrade. Its log line
    `URLs withheld from 'listings'` is expected: each answer with a draft that holds a withheld
    file writes one, and it does not mean that listings was not raised.
 
@@ -80,10 +90,7 @@ because a client has to handle two new answers and hosts pinned `<0.32` move the
   where validated data goes to `update()` directly: what validation completed from the older row
   is stored then. When a held file was dropped meanwhile, it asks at most once more.
 - What a host sets on `serializer.instance` before `save()` is stored as before, over the row
-  read again. What it set before it made the serializer (in `get_object()`, for example), on a
-  deferred field or on another row it gives to `update()`, for example under `many=True`, cannot
-  be told apart and is lost when the edit asked the CDN: pass it to `save(field=value)`, or put it
-  into the data given to `update()`.
+  read again. Upgrade step 4 names the cases where it is not.
 - A file without an uploader may be added when the CDN says that it is shared (`shared` in
   `cdn.ownership`, stapel-cdn 0.37).
 - `listings_backfill_cdn_refs`: its removal was announced for 0.32.0 and is put off to 0.33.0.

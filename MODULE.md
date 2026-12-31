@@ -350,8 +350,10 @@ Not theirs or unknown: 403 `listing_image_not_owned`. No complete answer: 503
 all rows before it creates the first (`ListingDraftListSerializer`). After the answer an
 update through the serializer reads the row again and puts back what the host set on
 `serializer.instance` since it made the serializer. What it set earlier (in `get_object()`), on a
-deferred field or on another row it gives to `update()` (`many=True`) cannot be told apart and is
-lost: pass it to `save(field=value)` or in the data of `update()`. `save()` then
+deferred field, on a row assigned to `serializer.instance` later or on another row it gives to
+`update()` (`many=True`) cannot be told apart and is lost; a value equal to the one the row had
+gives way to one stored meanwhile; an `F()` expression on `stock_quantity` raises `TypeError`. So
+pass values to `save(field=value)` or in the data of `update()`. `save()` then
 merges `draft_meta` into the stored value and decides `countable` / `stock_quantity` by it (400 when they do not fit),
 unless a subclass' `validate()` changed one of the three; validated data given to `update()`
 directly keeps what validation completed from the older row. The admin form does not read the
