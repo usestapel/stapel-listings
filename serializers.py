@@ -8,6 +8,7 @@ per-field validation in the ``save-draft`` view with declarative DRF fields.
 """
 import decimal
 import json
+from contextlib import contextmanager
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from drf_spectacular.extensions import OpenApiSerializerFieldExtension
@@ -543,6 +544,16 @@ def coordinate_field_for(field_name):
 # --- Write (draft) --------------------------------------------------------
 
 
+class ListingDraftListSerializer(serializers.ListSerializer):
+    """``ListingDraftSerializer(many=True)``: the files of all rows are checked
+    together, before the first row is stored."""
+
+    def create(self, validated_data):
+        with self.child._one_write():
+            self.child._check_images(None, *validated_data)
+            return super().create(validated_data)
+
+
 class ListingDraftSerializer(serializers.ModelSerializer):
     """Create/update the draft twin fields.
 
@@ -577,6 +588,7 @@ class ListingDraftSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Listing
+        list_serializer_class = ListingDraftListSerializer
         fields = [
             "id",
             "category_id",
@@ -644,7 +656,28 @@ class ListingDraftSerializer(serializers.ModelSerializer):
             )
         return value
 
+    #: What :meth:`_decide` completes from the stored row.
+    _DECIDED = ("countable", "stock_quantity", "draft_meta")
+    _sent = _decided = None
+
     def validate(self, attrs):
+        self._sent = {name: attrs[name] for name in self._DECIDED if name in attrs}
+        self._decide(self.instance, attrs)
+        self._decided = {name: attrs[name] for name in self._DECIDED if name in attrs}
+        return attrs
+
+    def _decide_again(self) -> None:
+        """Validation went by a row that has been read again since."""
+        attrs = self.validated_data
+        # Values a subclass set after ``validate`` are its own and stay.
+        if self._decided == {name: attrs[name] for name in self._DECIDED if name in attrs}:
+            for name in self._decided:
+                del attrs[name]
+            attrs.update(self._sent)
+        self._decide(self.instance, attrs)
+
+    def _decide(self, row, attrs) -> None:
+        """Complete ``attrs`` from ``row`` (``None``: a new listing), or refuse them."""
         # Cross-field: countable/stock_quantity may arrive independently (or
         # not at all, e.g. on a partial save-draft PATCH), so fall back to the
         # current instance's value for whichever side of the pair is absent
@@ -655,9 +688,9 @@ class ListingDraftSerializer(serializers.ModelSerializer):
         # ``None``, or a bare ``{"category_id": "7"}`` POST would be rejected.
         # The absent quantity is the one exception: it depends on the resolved
         # ``countable``, which no column default can express (see below).
-        if self.instance is not None:
-            countable_default = self.instance.countable
-            stock_quantity_default = self.instance.stock_quantity
+        if row is not None:
+            countable_default = row.countable
+            stock_quantity_default = row.stock_quantity
         else:
             countable_default = Listing._meta.get_field("countable").get_default()
             stock_quantity_default = Listing._meta.get_field(
@@ -700,7 +733,7 @@ class ListingDraftSerializer(serializers.ModelSerializer):
             if incoming is None:
                 merged = None
             else:
-                existing = (self.instance.draft_meta if self.instance else None) or {}
+                existing = (row.draft_meta if row else None) or {}
                 merged = {**existing, **incoming}
                 size = len(json.dumps(merged, ensure_ascii=False).encode("utf-8"))
                 max_bytes = listings_settings.DRAFT_META_MAX_BYTES
@@ -710,7 +743,6 @@ class ListingDraftSerializer(serializers.ModelSerializer):
                         params={"max_bytes": max_bytes},
                     )
             attrs["draft_meta"] = merged
-        return attrs
 
     @extend_schema_field({"type": "array", "items": {"type": "string"}, "nullable": True})
     def get_images_withheld(self, obj) -> list | None:
@@ -718,52 +750,83 @@ class ListingDraftSerializer(serializers.ModelSerializer):
         listing get no link to. `null`: not known yet, read the draft again."""
         return media.withheld_refs(obj.images_draft or [], just_added=self._added_private)
 
-    #: Whether this save added a file the CDN may keep private.
+    #: Whether this serializer added a file the CDN may keep private.
     _added_private = False
+    #: What the CDN answered during the write in progress.
+    _answers = None
+
+    @contextmanager
+    def _one_write(self):
+        """Within it no ref is asked about twice."""
+        self._answers, self._added_private = {}, False
+        try:
+            yield
+        finally:
+            self._answers = None
 
     def save(self, **kwargs):
         """Store the draft; first the files it adds are checked (``services.media``).
 
         The account is the one of ``context["request"]``. Server-side code that
         answers for the refs itself passes ``context={"images_vouched": True}``;
-        no request can set it.
+        no request can set it. ``create`` and ``update`` check too, for a caller
+        that does not come through here; ``save`` does it for a subclass that
+        replaces them.
         """
-        self._check_images({**self.validated_data, **kwargs})
-        return super().save(**kwargs)
+        with self._one_write():
+            if self._check_images(self.instance, {**self.validated_data, **kwargs}):
+                self._decide_again()
+            return super().save(**kwargs)
 
-    def _check_images(self, values) -> None:
+    def create(self, validated_data):
+        self._check_images(None, validated_data)
+        return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        if self._check_images(instance, validated_data):
+            validated_data = dict(validated_data)
+            self._decide(instance, validated_data)
+        return super().update(instance, validated_data)
+
+    def _check_images(self, row, *writes) -> bool:
+        """Refuse files of ``writes`` that may not be added to ``row`` (``None``: new
+        listings). Whether ``row`` was read again, which happens after a question."""
         refs = list(dict.fromkeys(
-            ref for name in ("images", "images_draft") for ref in (values.get(name) or [])
+            ref for values in writes
+            for name in ("images", "images_draft") for ref in (values.get(name) or [])
         ))
 
         def new():
-            held = media.held_refs(self.instance)
+            held = media.held_refs(row)
             return [ref for ref in refs if ref not in held]
 
         added = new()
-        self._added_private = bool(media.may_be_private(added))
+        self._added_private = self._added_private or bool(media.may_be_private(added))
         if not added or self.context.get("images_vouched") is True or not media.cdn_configured():
-            return
+            return False
         actor = getattr(getattr(self.context.get("request"), "user", None), "pk", None)
         if actor is None:
             raise TypeError(
                 "ListingDraftSerializer adds files to a listing: pass the request in its "
                 "context, or context={'images_vouched': True} when the caller answers for them."
             )
-        answers: dict = {}
+        answers = {} if self._answers is None else self._answers
+        read_again = False
         while missing := [ref for ref in new() if ref not in answers]:
             # The second question, when the listing changed during the first, covers
             # every other ref of the request: there is no third.
-            rest = [r for r in refs if r not in answers and r not in missing] if answers else []
+            rest = [r for r in refs if r not in answers and r not in missing] if read_again else []
             answers.update(media.answers_for([*missing, *rest], str(actor)))
             media.refuse_unproven(missing, answers)
-            if self.instance is not None:
+            if row is not None:
                 # What was stored while the CDN was asked is not written over.
                 try:
-                    self.instance.refresh_from_db()
+                    row.refresh_from_db()
                 except Listing.DoesNotExist:
                     raise StapelServiceError(404, ERR_404_LISTING_NOT_FOUND) from None
+                read_again = True
         media.refuse_unproven(new(), answers)
+        return read_again
 
 
 # --- Read -----------------------------------------------------------------

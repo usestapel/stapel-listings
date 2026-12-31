@@ -302,6 +302,178 @@ def test_a_held_ref_dropped_meanwhile_is_asked_about(user, other_user, ownership
     assert said(_add(user, listing, old, foreign, own)) == NOT_OWNED and len(calls) == 2
 
 
+def _meanwhile(ownership, user, listing, **body):
+    """``body`` is saved by another request while the first one's file is asked about."""
+    def save(payload):
+        if len(calls) == 1:
+            r = client_for(user).post(f"{URL}{listing.pk}/save-draft/", body, format="json")
+            assert r.status_code == 200, r.content
+    calls = ownership(before=save)
+    calls.clear()
+    return calls
+
+
+def test_draft_meta_saved_meanwhile_is_merged(user, ownership, settings):
+    listing = Listing.objects.create(owner=user, draft_meta={"a": 1, "b": 1})
+    _meanwhile(ownership, user, listing, draft_meta={"title": "ai", "b": 2})
+    r = _add(user, listing, picture(user), draft_meta={"photo": "seller"})
+    assert r.status_code == 200, r.content
+    listing.refresh_from_db()
+    assert listing.draft_meta == {"a": 1, "b": 2, "title": "ai", "photo": "seller"}
+    # the size is that of the merged value; null clears whatever was stored
+    settings.STAPEL_LISTINGS = {**getattr(settings, "STAPEL_LISTINGS", {}), "DRAFT_META_MAX_BYTES": 100}
+    _meanwhile(ownership, user, listing, draft_meta={"x": "x" * 30})
+    r = _add(user, listing, picture(user, "2"), draft_meta={"y": "y" * 30})
+    assert said(r) == (400, "error.400.listing_draft_meta_too_large")
+    listing.refresh_from_db()
+    assert len(listing.images_draft) == 1 and "x" in listing.draft_meta
+    _meanwhile(ownership, user, listing, draft_meta={"z": 1})
+    assert _add(user, listing, picture(user, "3"), draft_meta=None).status_code == 200
+    listing.refresh_from_db()
+    assert listing.draft_meta is None
+
+
+@pytest.mark.parametrize("before, meanwhile, sent, stored", [
+    ((True, 0), {"countable": False}, {"stock_quantity": 3}, None),
+    ((False, None), {"countable": True, "stock_quantity": 5}, {"stock_quantity": None}, None),
+    ((False, None), {"countable": True, "stock_quantity": 5}, {}, (True, 5)),
+    ((True, 2), {"countable": False}, {}, (False, None)),
+    ((True, 2), {"stock_quantity": 7}, {"countable": False}, (False, None)),
+])
+def test_the_stock_is_decided_by_the_row_as_it_is_now(user, ownership, before, meanwhile, sent, stored):
+    listing = Listing.objects.create(owner=user, countable=before[0], stock_quantity=before[1])
+    _meanwhile(ownership, user, listing, **meanwhile)
+    r = _add(user, listing, picture(user), **sent)
+    listing.refresh_from_db()
+    if stored is None:
+        assert r.status_code == 400 and "stock_quantity" in r.content.decode(), r.content
+        assert listing.images_draft == []
+    else:
+        assert r.status_code == 200, r.content
+        assert (listing.countable, listing.stock_quantity) == stored
+
+
+def test_a_value_a_subclass_decided_stays(user, ownership):
+    class Service(ListingDraftSerializer):
+        def validate(self, attrs):
+            return {**super().validate(attrs), "countable": False, "stock_quantity": None}
+
+    listing = Listing.objects.create(owner=user)
+    _meanwhile(ownership, user, listing, stock_quantity=4)
+    serializer = Service(listing, data={"images_draft": [picture(user)]}, partial=True, context=_as(user))
+    serializer.is_valid(raise_exception=True)
+    serializer.save()
+    listing.refresh_from_db()
+    assert (listing.countable, listing.stock_quantity) == (False, None)
+
+
+# ── every way the serializer writes ───────────────────────────────────────
+
+
+def _as(user):
+    from types import SimpleNamespace
+
+    return {"request": SimpleNamespace(user=user)}
+
+
+def _many(user, *rows, context, cls=ListingDraftSerializer):
+    serializer = cls(data=[{"images_draft": refs} for refs in rows], many=True, context=context)
+    serializer.is_valid(raise_exception=True)
+    return serializer, lambda: serializer.save(owner=user)
+
+
+def test_a_list_is_asked_about_once_and_before_anything_is_stored(user, other_user, ownership):
+    from stapel_core.django.api.errors import StapelServiceError
+
+    a, b, foreign = picture(user, "a"), picture(user, "b"), picture(other_user, "f")
+    calls = ownership()
+    with pytest.raises(StapelServiceError) as refused:
+        _many(user, [a], [foreign], context=_as(user))[1]()
+    assert refused.value.http_status == 403 and Listing.objects.count() == 0
+    calls.clear()
+    serializer, save = _many(user, [a], [b, a], [], context=_as(user))
+    assert [row.images_draft for row in save()] == [[a], [b, a], []]
+    assert calls == [{"refs": [a, b], "owner_id": str(user.pk)}]
+    assert [row["images_withheld"] for row in serializer.data] == [[], [], []]
+    calls.clear()
+    with pytest.raises(TypeError, match="images_vouched"):
+        _many(user, [a], context={})[1]()
+    assert Listing.objects.count() == 3
+    assert len(_many(user, [foreign], context={"images_vouched": True})[1]()) == 1 and calls == []
+
+
+def test_a_list_with_a_new_document_says_not_known_yet(user):
+    serializer, save = _many(user, [document(user)], [picture(user)], context=_as(user))
+    save()  # in the transaction of the test the claims are not made yet
+    assert [row["images_withheld"] for row in serializer.data] == [None, []]
+
+
+def test_create_and_update_check_without_save(user, other_user, ownership):
+    """A list serializer of the host calls them on its child."""
+    from rest_framework import serializers
+    from stapel_core.django.api.errors import StapelServiceError
+
+    class Rows(serializers.ListSerializer):
+        def update(self, instance, validated_data):
+            return [self.child.update(row, data) for row, data in zip(instance, validated_data)]
+
+    class Draft(ListingDraftSerializer):
+        class Meta(ListingDraftSerializer.Meta):
+            list_serializer_class = Rows
+
+    own, foreign = picture(user), picture(other_user, "f")
+    listing = Listing.objects.create(owner=user, draft_meta={"a": 1})
+    with pytest.raises(StapelServiceError):
+        _many(user, [foreign], context=_as(user), cls=Draft)[1]()
+    with pytest.raises(TypeError, match="images_vouched"):
+        _many(user, [own], context={}, cls=Draft)[1]()
+
+    def update(context, ref):
+        serializer = Draft([listing], data=[{"images_draft": [ref], "draft_meta": {"b": 1}}],
+                           many=True, partial=True, context=context)
+        serializer.child.instance = None  # the row is not known when the list is validated
+        serializer.is_valid(raise_exception=True)
+        return serializer.save()
+
+    with pytest.raises(StapelServiceError):
+        update(_as(user), foreign)
+    with pytest.raises(TypeError, match="images_vouched"):
+        update({}, own)
+    calls = _meanwhile(ownership, user, listing, draft_meta={"title": "ai"})
+    update(_as(user), own)
+    listing.refresh_from_db()
+    assert listing.images_draft == [own] and len(calls) == 1
+    assert listing.draft_meta == {"a": 1, "title": "ai", "b": 1}
+
+
+def test_a_subclass_that_replaces_create_is_checked(user, other_user):
+    from stapel_core.django.api.errors import StapelServiceError
+
+    class Own(ListingDraftSerializer):
+        def create(self, validated_data):
+            return Listing.objects.create(**validated_data)
+
+    serializer = Own(data={"images_draft": [picture(other_user)]}, context=_as(user))
+    serializer.is_valid(raise_exception=True)
+    with pytest.raises(StapelServiceError):
+        serializer.save(owner=user)
+
+
+def test_one_write_asks_once(user, ownership):
+    listing, own = Listing.objects.create(owner=user), picture(user)
+    calls = ownership()
+    assert client_for(user).post(URL, {"images_draft": [own]}, format="json").status_code == 201
+    assert _add(user, listing, own).status_code == 200
+    assert len(calls) == 2
+    # the next save of the same serializer is another write
+    serializer = ListingDraftSerializer(data={"images_draft": [own]}, context=_as(user))
+    serializer.is_valid(raise_exception=True)
+    serializer.save(owner=user)
+    serializer.instance = None
+    serializer.save(owner=user)
+    assert len(calls) == 4
+
+
 # ── who vouches ───────────────────────────────────────────────────────────
 
 
@@ -387,6 +559,21 @@ def test_a_staff_member_in_the_admin(user, other_user, ownership):
     calls = ownership(_down)
     assert _admin_form(staff, listing, images_draft=[], title="new").is_valid() and calls == []
     assert list(_admin_form(staff, listing, images_draft=[picture(staff, "2")]).errors) == ["images_draft"]
+
+
+@pytest.mark.parametrize("value", [[{"ref": "a"}], [["a"]], [1], [None], {"product/a": 1}, '"product/a"'])
+def test_the_admin_takes_a_list_of_strings(user, other_user, value):
+    staff = other_user
+    staff.is_staff = staff.is_superuser = True
+    staff.save()
+    listing = Listing.objects.create(owner=user, title="t", title_draft="t")
+    for name in ("images", "images_draft"):
+        form = _admin_form(staff, listing, **{name: value})
+        assert list(form.errors) == [name] and "file refs" in str(form.errors)
+    # what an old row holds does not stop an edit of something else
+    listing = Listing.objects.create(owner=user, title="t", title_draft="t", images_draft=[1])
+    form = _admin_form(staff, listing, title="new")
+    assert form.is_valid(), form.errors
 
 
 # ── without a CDN ─────────────────────────────────────────────────────────

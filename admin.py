@@ -23,9 +23,15 @@ class ListingAdminForm(forms.ModelForm):
         cleaned = super().clean()
         held = media.held_refs(self.instance)
         for name in ("images", "images_draft"):
-            refs = [r for r in ((cleaned or {}).get(name) or []) if isinstance(r, str)]
+            value = (cleaned or {}).get(name)
+            is_refs = isinstance(value, list) and all(isinstance(r, str) for r in value)
+            if not is_refs:
+                # An old row keeps what it has: it can still be edited elsewhere.
+                if value is not None and value != getattr(self.instance, name):
+                    self.add_error(name, 'Enter a list of file refs: ["<type>/<hash>", ...].')
+                continue
             try:
-                media.check_refs(refs, actor=self.actor, stored=held)
+                media.check_refs(value, actor=self.actor, stored=held)
             except StapelServiceError as exc:
                 self.add_error(name, STAPEL_LISTINGS_ERRORS[exc.error_key])
         return cleaned

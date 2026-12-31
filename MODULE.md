@@ -341,19 +341,26 @@ when `cdn.ownership` says that its account uploaded the file, or that the file i
 |---|---|
 | `POST listings/`, `PUT` / `PATCH listings/<id>/`, `POST listings/<id>/save-draft/` | the account of the request |
 | the listing form of the admin | the staff account |
-| `ListingDraftSerializer` in the host's code | the account of `context["request"]`; nobody with `context={"images_vouched": True}` |
+| `ListingDraftSerializer` in the host's code: `save()`, `many=True`, `create()`, `update()` | the account of `context["request"]`; nobody with `context={"images_vouched": True}` |
 | an endpoint of the host that takes refs (import, copy), a draft serializer of its own | whom it names: `check_refs(refs, actor=..., stored=held_refs(listing))` |
 | publish, restore, `Listing.save()`, management commands | nobody: the refs are held already, or the caller answers for them |
 
 Not theirs or unknown: 403 `listing_image_not_owned`. No complete answer: 503
-`listing_image_unavailable`. Nothing is stored in either case. Refs in `images` or
+`listing_image_unavailable`. The write stores nothing in either case; `many=True` asks about
+all rows before it creates the first (`ListingDraftListSerializer`). After the answer an
+update through the serializer reads the row again, merges `draft_meta` into it and decides
+`countable` / `stock_quantity` by it (400 when they do not fit). The admin form does not read
+the row again; it takes only lists of strings. Refs in `images` or
 `images_draft` pass without a question. A deployment counts as one with a CDN when a
 `cdn.*` Function is registered or routed; over a bus always, unless `MEDIA_FUNCTION` is `""`
 (checks `W002`, `W003`).
 
 `images_withheld` of a draft names the videos, documents and recordings readers get no link
 to; `null` is "not known yet". Only a draft that holds one costs a call
-(`cdn.describe_many`). The list, the cards and the detail never call the CDN.
+(`cdn.describe_many`). It is the CDN's answer at the time of the read and can change without
+a write to the listing, for example when another listing with the same video is deleted while
+the CDN withholds videos (`VIDEO_PUBLISH_UNPROVEN = "withhold"`).
+The list, the cards and the detail never call the CDN.
 
 ### Admin categories — `@access` declarations (admin-suite AS-5)
 
